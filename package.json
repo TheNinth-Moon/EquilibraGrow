@@ -1,0 +1,72 @@
+{
+  "name": "equilibragrow",
+  "productName": "EquilibraGrow",
+  "version": "1.0.0",
+  "description": "图式生长 EquilibraGrow — 以个人知识库为中心的学习助手",
+  "main": "electron/main.cjs",
+  "author": "EquilibraGrow",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "dev:web": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "start": "node scripts/start-electron.cjs",
+    "test": "vitest run",
+    "e2e": "node scripts/e2e.cjs",
+    "pack:dir": "npm run build && electron-builder --dir",
+    "pack": "npm run build && electron-builder --win portable && node scripts/wrap-portable.cjs"
+  },
+  "dependencies": {
+    "d3-force": "^3.0.0",
+    "lucide-react": "^0.468.0",
+    "markdown-it": "^14.4.1",
+    "react": "^19.1.10",
+    "react-dom": "^19.1.10",
+    "react-router-dom": "^6.30.6",
+    "zustand": "^5.1.1"
+  },
+  "devDependencies": {
+    "@types/d3-force": "^3.0.10",
+    "@types/markdown-it": "^14.1.2",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^5.2.0",
+    "electron": "^43.3.0",
+    "electron-builder": "^26.18.1",
+    "playwright-core": "^1.55.1",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8",
+    "vitest": "^3.2.7"
+  },
+  "build": {
+    "appId": "com.equilibragrow.desktop",
+    "productName": "图式生长 EquilibraGrow",
+    "copyright": "Copyright © 2026 EquilibraGrow",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "package.json"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "图式生长EquilibraGrow-${version}-便携版.${ext}"
+    },
+    "portable": {
+      "artifactName": "图式生长EquilibraGrow-${version}-便携版.${ext}",
+      "unicode": true
+    }
+  }
+}

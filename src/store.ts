@@ -63,6 +63,8 @@ export const DEFAULT_SETTINGS: AISettings = {
   fallbackToMock: true,
   remindersEnabled: true,
   userName: '学习者',
+  developerMode: false,
+  promptOverrides: {},
 };
 
 export interface CreateNodeInput {
@@ -211,6 +213,8 @@ interface AppStore {
   exportKB: (includeProgress: boolean) => ExportPayload;
   importKB: (payload: ExportPayload, mode: 'merge' | 'replace') => ImportResultSummary;
   resetDemo: () => void;
+  /** 清空全部学习数据：知识条目、依赖、路径、问答、待整理、通知、纠错与复习记录；保留账号、设置与提示词。 */
+  clearKnowledgeBase: () => void;
   updateSettings: (patch: Partial<AISettings>) => Promise<void>;
 }
 
@@ -382,7 +386,13 @@ export const useAppStore = create<AppStore>((set, get) => ({
     if (get().hydrated) return;
     try {
       const [rawState, rawSettings] = await Promise.all([platform.loadState(), platform.loadSettings()]);
-      const settings = { ...DEFAULT_SETTINGS, ...(rawSettings ?? {}) };
+      const raw = (rawSettings ?? {}) as Partial<AISettings>;
+      const settings: AISettings = {
+        ...DEFAULT_SETTINGS,
+        ...raw,
+        promptOverrides:
+          raw.promptOverrides && typeof raw.promptOverrides === 'object' ? raw.promptOverrides : {},
+      };
       const loaded = coerceLoadedState(rawState);
       const kb = loaded ?? createSeedState();
       if (loaded && settings.userName) {
@@ -548,6 +558,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
               domainName: result.domainName ?? n.domainName,
               sources: [...n.sources, ...(result.sources ?? [])],
               existingId: existingNode?.id ?? n.existingId ?? null,
+              explained: true,
               selected: existingNode ? false : n.selected,
             }
           : n,
@@ -571,6 +582,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
           domainName: result.domainName || (existingNode ? state.kb.domains.find((d) => d.id === existingNode.domainId)?.name : '') || '我的知识',
           sources: source,
           existingId: existingNode?.id ?? null,
+          explained: true,
           selected: !existingNode,
           updateExisting: false,
         },
@@ -1649,6 +1661,38 @@ export const useAppStore = create<AppStore>((set, get) => ({
     if (settings.userName) seed.profile = { ...seed.profile, name: settings.userName };
     set({
       kb: seed,
+      ui: {
+        ...get().ui,
+        draftModalId: null,
+        activeSessionId: null,
+        activeDraftId: null,
+        exploreStack: [],
+      },
+    });
+    get().refreshReminders();
+  },
+
+  clearKnowledgeBase: () => {
+    const previous = get().kb;
+    const now = nowIso();
+    const profileName = get().settings.userName?.trim() || previous.profile.name || '学习者';
+    const empty: KnowledgeBaseState = {
+      schemaVersion: SCHEMA_VERSION,
+      profile: { name: profileName, createdAt: previous.profile.createdAt || now },
+      domains: [],
+      nodes: [],
+      edges: [],
+      paths: [],
+      drafts: [],
+      qaSessions: [],
+      notifications: [],
+      corrections: [],
+      reviewLogs: [],
+      createdAt: previous.createdAt || now,
+      updatedAt: now,
+    };
+    set({
+      kb: empty,
       ui: {
         ...get().ui,
         draftModalId: null,

@@ -376,7 +376,7 @@ export function KnowledgePage() {
       }
       return;
     }
-    toast('这个关键词还没有独立条目，可以在学习问答里展开它', 'info');
+    toast('这个关键词还没有独立条目，可以在问答里展开它', 'info');
   };
 
   const handleMastery = (next: MasteryLevel) => {

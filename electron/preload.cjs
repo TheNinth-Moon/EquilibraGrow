@@ -10,4 +10,8 @@ contextBridge.exposeInMainWorld('equilibragrow', {
   openDataFolder: () => ipcRenderer.invoke('equilibragrow:open-data-folder'),
   aiComplete: (options) => ipcRenderer.invoke('equilibragrow:ai-complete', options),
   appInfo: () => ipcRenderer.invoke('equilibragrow:app-info'),
+  authSession: () => ipcRenderer.invoke('equilibragrow:auth-session'),
+  authRegister: (payload) => ipcRenderer.invoke('equilibragrow:auth-register', payload),
+  authLogin: (payload) => ipcRenderer.invoke('equilibragrow:auth-login', payload),
+  authLogout: () => ipcRenderer.invoke('equilibragrow:auth-logout'),
 });

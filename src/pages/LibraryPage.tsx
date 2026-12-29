@@ -692,7 +692,7 @@ export function LibraryPage() {
             <EmptyState
               icon={<BookOpen size={24} />}
               title="知识版图还是一张白纸"
-              description="新建一条知识，或者去学习问答里提一个问题，把回答整理成自己的第一条知识。"
+              description="新建一条知识，或者去问答里提一个问题，把回答整理成自己的第一条知识。"
               action={
                 <div className="lib-empty-actions">
                   <button type="button" className="btn btn-primary" onClick={() => openCreate()}>
@@ -700,7 +700,7 @@ export function LibraryPage() {
                     新建知识
                   </button>
                   <button type="button" className="btn btn-secondary" onClick={() => navigate('/')}>
-                    去学习问答
+                    去问答
                     <ArrowRight size={14} />
                   </button>
                 </div>

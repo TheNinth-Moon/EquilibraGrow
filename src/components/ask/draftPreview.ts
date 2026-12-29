@@ -156,14 +156,19 @@ export function findDraftForStrip(kb: KnowledgeBaseState, ui: DraftUiRefs): Lear
   return session?.draftId ? kb.drafts.find((d) => d.id === session.draftId) : undefined;
 }
 
-/** 在 draft.nodes 里按名称（含别名）找节点。 */
+/**
+ * 在 draft.nodes 里按名称（含别名）找节点。
+ * 由回答要点直接抽取、尚未展开解释的节点（explained === false）不算“已解析”，
+ * 这样从回答里点击要点进入解释页时仍会生成完整解释，并回填到同一个草稿节点。
+ */
 export function findDraftNode(draft: LearningDraft | undefined, name: string): DraftNode | undefined {
   if (!draft) return undefined;
   const norm = normalizeName(name);
   if (!norm) return undefined;
+  const resolved = draft.nodes.filter((n) => n.explained !== false);
   return (
-    draft.nodes.find((n) => normalizeName(n.name) === norm) ??
-    draft.nodes.find((n) => n.aliases.some((a) => normalizeName(a) === norm))
+    resolved.find((n) => normalizeName(n.name) === norm) ??
+    resolved.find((n) => n.aliases.some((a) => normalizeName(a) === norm))
   );
 }
 

@@ -22,6 +22,12 @@ const { chromium } = require('playwright-core');
 const ROOT = path.resolve(__dirname, '..');
 const SHOTS_DIR = path.join(ROOT, 'docs', 'screenshots');
 const BASE_URL = 'file:///' + path.join(ROOT, 'dist', 'index.html').replace(/\\/g, '/');
+// 仅用于隔离的临时数据目录；连接已有实例时可用环境变量覆盖。
+const E2E_USERNAME = process.env.E2E_USERNAME || 'E2E学习者';
+const E2E_PASSWORD = process.env.E2E_PASSWORD || 'EquilibraE2E!2026';
+// 仅用于隔离测试数据目录的假 Key，用来验证旧明文迁移与加密保存。
+const LEGACY_TEST_KEY = 'e2e-legacy-plaintext-not-a-real-key';
+const TEST_API_KEY = 'e2e-encrypted-roundtrip-not-a-real-key';
 
 let electronChild = null;
 let e2eDataDir = null;
@@ -119,9 +125,15 @@ async function main() {
     await page.goto(BASE_URL + '#/');
     // 重新加载一次，确保使用磁盘上最新的 dist（CDP 连接可能附着在旧页面上）
     await page.reload({ waitUntil: 'load' });
-    await page.waitForSelector('.app-shell', { timeout: 30000 });
+    await page.waitForSelector('.app-shell, .auth-page', { timeout: 30000 });
   } else {
     e2eDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'equilibragrow-e2e-'));
+    // 预先放入一份旧版设置（明文 apiKey），验证应用启动时的自动加密迁移。
+    fs.writeFileSync(
+      path.join(e2eDataDir, 'settings.json'),
+      JSON.stringify({ mode: 'mock', apiKey: LEGACY_TEST_KEY }, null, 2),
+      'utf8',
+    );
     const port = await freePort();
     console.log(`启动 Electron（隔离数据目录：${e2eDataDir}，调试端口：${port}）`);
     const electronPath = require('electron');
@@ -161,7 +173,7 @@ async function main() {
     const pages = browser.contexts().flatMap((c) => c.pages());
     page = pages.find((p) => p.url().includes('index.html')) || pages[0];
     if (!page) throw new Error('没有找到可用的应用页面');
-    await page.waitForSelector('.app-shell', { timeout: 30000 });
+    await page.waitForSelector('.app-shell, .auth-page', { timeout: 30000 });
     await page.waitForTimeout(500);
   }
 
@@ -196,6 +208,48 @@ async function main() {
     );
   };
   const exactText = (text) => page.getByText(text, { exact: true });
+  const askViaComposer = async (question) => {
+    const input = page.locator('.ask-composer-input').last();
+    await input.fill(question);
+    await page.locator('.ask-composer-send').last().click();
+  };
+
+  // 首次启动（隔离数据目录）会进入创建本地账号页；已有会话则直接进入应用。
+  const ensureLoggedIn = async () => {
+    await page.waitForSelector('.app-shell, .auth-page', { timeout: 30000 });
+    if (!(await page.locator('.auth-page').count())) return false;
+    if (await page.locator('#auth-confirm').count()) {
+      await shot('login.png');
+    }
+    await page.locator('#auth-username').fill(E2E_USERNAME);
+    await page.locator('#auth-password').fill(E2E_PASSWORD);
+    if (await page.locator('#auth-confirm').count()) {
+      await page.locator('#auth-confirm').fill(E2E_PASSWORD);
+    }
+    await page.locator('.auth-submit').click();
+    await page.waitForSelector('.app-shell', { timeout: 30000 });
+    await page.waitForTimeout(700);
+    return true;
+  };
+
+  /* ------------------------------------------------------------------ */
+  console.log('\n0. 本地账号登录 / 首次创建');
+  const createdAccount = await ensureLoggedIn();
+  assert.ok(createdAccount || (await page.locator('.app-shell').count()), '应登录后进入应用');
+  pass(createdAccount ? '首次启动创建本地账号并进入应用' : '已有登录会话，直接进入应用');
+
+  if (e2eDataDir) {
+    const settingsPath = path.join(e2eDataDir, 'settings.json');
+    const migratedText = fs.readFileSync(settingsPath, 'utf8');
+    const migrated = JSON.parse(migratedText);
+    assert.equal('apiKey' in migrated, false, '旧版 settings.json 中的明文 apiKey 字段应已迁移');
+    assert.ok(
+      typeof migrated.apiKeyEncrypted === 'string' && migrated.apiKeyEncrypted.length > 20,
+      '迁移后应写入 apiKeyEncrypted 密文',
+    );
+    assert.ok(!migratedText.includes(LEGACY_TEST_KEY), 'settings.json 不应再包含明文 Key');
+    pass('旧版明文 API Key 在启动时自动迁移为系统加密密文');
+  }
 
   /* ------------------------------------------------------------------ */
   console.log('\n1. 重置到干净的示例库');
@@ -249,21 +303,47 @@ async function main() {
   pass('界面预览截图已生成（干净示例库）');
 
   /* ------------------------------------------------------------------ */
-  console.log('\n2. 学习问答：首页、提问、关键词');
+  console.log('\n2. 问答：首页、提问、关键词');
   await page.goto(BASE_URL + '#/');
   await page.waitForSelector('.ask-page--hero', { timeout: 10000 });
   await page.waitForTimeout(700);
   await shot('ask.png');
-  assert.ok((await page.locator('main').innerText()).includes('从一个问题开始'), '首页应显示引导语');
-  pass('首页展示引导、输入区与推荐问题');
+  const homeText = await page.locator('main').innerText();
+  assert.ok(homeText.includes('历史提问') && homeText.includes('猜你想学'), '首页应展示历史提问与猜你想学');
+  assert.ok(!homeText.includes('把正在困惑你的问题写下来'), '旧引导小字应已移除');
+  assert.equal(await page.locator('.ask-hero-lead, .ask-hero-loop, .ask-hero-foot').count(), 0, '旧注释区应已移除');
+  const homeLines = page.locator('.ask-home-line');
+  assert.equal(await homeLines.count(), 2, '欢迎区应为两行');
+  assert.ok((await homeLines.nth(0).innerText()).includes(E2E_USERNAME), '问候应使用账号用户名');
+  const welcomeBefore = (await homeLines.nth(1).innerText()).trim();
+  assert.ok(welcomeBefore.length > 0, '应随机选择一句欢迎语');
+  const welcomeStyle = await page.locator('.ask-home-title').evaluate((el) => {
+    const lines = Array.from(el.querySelectorAll('.ask-home-line'));
+    return {
+      align: getComputedStyle(el).textAlign,
+      sizes: lines.map((line) => getComputedStyle(line).fontSize),
+      weights: lines.map((line) => getComputedStyle(line).fontWeight),
+    };
+  });
+  assert.equal(welcomeStyle.align, 'center', '欢迎语应左右居中');
+  assert.equal(welcomeStyle.sizes[0], welcomeStyle.sizes[1], '两行字号应一致');
+  assert.equal(welcomeStyle.weights[0], welcomeStyle.weights[1], '两行字重应一致');
+  assert.ok((await page.locator('.ask-home-item--discover').count()) >= 1, '猜你想学应基于知识库生成问题');
+  const homeScrollable = await page.evaluate(() => {
+    const main = document.querySelector('.main-area');
+    return main ? main.scrollHeight > main.clientHeight + 1 : true;
+  });
+  assert.equal(homeScrollable, false, '首页不应出现滚动');
+  pass('首页两行居中欢迎语、输入区、历史提问与猜你想学，无滚动');
 
-  await exactText('为什么学微积分之前要先理解极限？').click();
+  await askViaComposer('为什么学微积分之前要先理解极限？');
   await page.waitForSelector('.ask-answer', { timeout: 15000 });
   await page.waitForSelector('.ask-answer button.kw', { timeout: 15000 });
   const answerText = await page.locator('.ask-answer').innerText();
   assert.ok(answerText.includes('图式生长的回答'), '应完整展示 AI 回答');
   assert.ok(answerText.includes('极限') && answerText.includes('无穷小'), '回答应包含关键知识词');
   assert.ok((await page.locator('.ask-answer button.kw').count()) >= 4, '回答中的关键词应可点击');
+  assert.ok((await page.locator('.ask-keypoints .ask-keypoint').count()) >= 2, '回答下方应展示抽取出的要点');
   await scrollMainTop();
   await page.waitForTimeout(500);
   await shot('ask-answer.png');
@@ -405,12 +485,14 @@ async function main() {
 
   /* ------------------------------------------------------------------ */
   console.log('\n8. 通俗版 → 待巩固');
-  await nav('学习问答');
+  await nav('问答');
   await page.waitForSelector('.ask-page', { timeout: 8000 });
   await page.getByRole('button', { name: '新提问' }).first().click();
   await page.waitForSelector('.ask-page--hero', { timeout: 8000 });
   await page.waitForTimeout(500);
-  await exactText('力为什么可以合成？').click();
+  const welcomeAfter = (await page.locator('.ask-home-line').nth(1).innerText()).trim();
+  assert.notEqual(welcomeAfter, welcomeBefore, '新提问时欢迎语应刷新为另一句');
+  await askViaComposer('力为什么可以合成？');
   await page.waitForSelector('.ask-answer', { timeout: 15000 });
   await page.waitForSelector('.ask-answer button.kw', { timeout: 15000 });
   await page.locator('.ask-answer button.kw', { hasText: '平行四边形定则' }).first().click();
@@ -507,6 +589,63 @@ async function main() {
   pass('通知中心展示复习/待巩固/纠错/系统消息，支持全部标为已读');
 
   /* ------------------------------------------------------------------ */
+  console.log('\n11b. 猜你想学、聊天式追问与历史提问');
+  await nav('问答');
+  await page.waitForSelector('.ask-page', { timeout: 8000 });
+  if (await page.locator('.ask-new-btn').count()) {
+    await page.locator('.ask-new-btn').first().click();
+  }
+  await page.waitForSelector('.ask-page--hero', { timeout: 8000 });
+  await page.waitForTimeout(400);
+  const discoverCount = await page.locator('.ask-home-item--discover').count();
+  assert.ok(discoverCount >= 1, '首页应有基于知识库生成的猜你想学');
+  await page.locator('.ask-home-item--discover').first().click();
+  await page.waitForSelector('.ask-answer button.kw', { timeout: 15000 });
+  await page.locator('.ask-composer-input').last().fill('再举一个生活中的例子');
+  await page.locator('.ask-composer-send').last().click();
+  await page.waitForFunction(
+    () => document.querySelectorAll('.ask-turn:not(.ask-turn--pending) .ask-answer').length >= 2,
+    null,
+    { timeout: 15000 },
+  );
+  const threadQuestions = await page.locator('.ask-turn-question p').allInnerTexts();
+  assert.ok(
+    threadQuestions.some((text) => text.includes('再举一个生活中的例子')),
+    '追问问题应显示在同一对话线程下方',
+  );
+  await page.evaluate(() => {
+    const main = document.querySelector('.main-area');
+    if (main) main.scrollTop = main.scrollHeight;
+  });
+  await page.waitForTimeout(400);
+  await shot('ask-thread.png');
+  pass('问答：猜你想学可点击提问，继续追问在同一线程追加为聊天气泡');
+
+  await page.locator('.ask-new-btn').first().click();
+  await page.waitForSelector('.ask-page--hero', { timeout: 8000 });
+  await page.waitForTimeout(400);
+  const historyEntry = page
+    .locator('.ask-home-col')
+    .first()
+    .locator('.ask-home-item')
+    .filter({ hasText: '再举一个生活中的例子' })
+    .first();
+  assert.ok((await historyEntry.count()) > 0, '历史提问应包含刚才的追问线程');
+  await historyEntry.click();
+  await page.waitForFunction(
+    () => document.querySelectorAll('.ask-turn:not(.ask-turn--pending) .ask-answer').length >= 2,
+    null,
+    { timeout: 8000 },
+  );
+  assert.ok(
+    (await page.locator('.ask-turn-question p').allInnerTexts()).some((text) =>
+      text.includes('再举一个生活中的例子'),
+    ),
+    '点击历史提问应回到包含追问的完整线程',
+  );
+  pass('问答：历史提问按线程归并，点击可回到完整聊天记录');
+
+  /* ------------------------------------------------------------------ */
   console.log('\n12. 设置');
   await nav('设置');
   await page.waitForSelector('.settings-page', { timeout: 8000 });
@@ -539,6 +678,130 @@ async function main() {
   assert.ok(appInfoText.includes('1.0.0'), '关于区应显示版本号');
   assert.ok(appInfoText.includes('EquilibraGrow') || appInfoText.includes('图式生长'), '关于区应显示产品名');
   pass('设置页：关于区展示版本与本地数据目录');
+
+  /* ------------------------------------------------------------------ */
+  console.log('\n12b. 开发者模式与提示词');
+  const devSwitch = page.getByRole('switch', { name: '开发者模式' });
+  assert.equal(await devSwitch.getAttribute('aria-checked'), 'false', '开发者模式默认应为关闭');
+  await devSwitch.click();
+  await page.waitForSelector('.settings-prompt-block', { timeout: 8000 });
+  assert.equal(await page.locator('.settings-prompt-block').count(), 3, '应展示问答、解释、出题三类提示词');
+  const promptTexts = await page.locator('.settings-prompt-textarea').evaluateAll((els) =>
+    els.map((el) => el.value),
+  );
+  assert.ok(promptTexts.some((t) => t.includes('keyPoints')), '问答提示词应要求从回答抽取 keyPoints');
+  assert.ok(
+    promptTexts.some((t) => t.includes('不要考虑或引用某个知识库')),
+    '问答提示词应明确不引用个人知识库',
+  );
+  assert.ok(promptTexts.some((t) => t.includes('图式生长')), '应展示实际发送的提示词模板');
+  await page.locator('.settings-prompt-block').first().scrollIntoViewIfNeeded();
+  await shot('settings-prompts.png');
+  pass('设置页：开发者模式可查看问答/解释/出题提示词');
+
+  if (e2eDataDir) {
+    const promptMarker = `[E2E_CUSTOM_PROMPT_${Date.now()}]`;
+    const answerSystem = page.locator('#prompt-answer-system');
+    const originalSystem = await answerSystem.inputValue();
+    await answerSystem.fill(`${originalSystem}\n${promptMarker}`);
+    await page.locator('.settings-prompt-editor .settings-actions-buttons button.btn-primary').click();
+    await page.waitForFunction(
+      () => {
+        const btn = document.querySelector('.settings-prompt-editor .settings-actions-buttons button.btn-primary');
+        return Boolean(btn && btn.disabled && !(btn.textContent || '').includes('保存中'));
+      },
+      null,
+      { timeout: 8000 },
+    );
+
+    // 切换为 OpenAI 兼容接口，填入假 Key 并保存；文件里应只有系统加密后的密文。
+    await page.getByRole('tab', { name: 'OpenAI 兼容接口' }).click();
+    await page.locator('#settings-api-key').fill(TEST_API_KEY);
+    await page.getByRole('button', { name: '保存设置' }).click();
+    await toastContains('AI 设置已保存');
+    await page.waitForTimeout(400);
+    const savedPath = path.join(e2eDataDir, 'settings.json');
+    const savedText = fs.readFileSync(savedPath, 'utf8');
+    const saved = JSON.parse(savedText);
+    assert.equal('apiKey' in saved, false, '保存后 settings.json 不应有明文 apiKey 字段');
+    assert.ok(typeof saved.apiKeyEncrypted === 'string' && saved.apiKeyEncrypted.length > 20, '应保存加密后的密文');
+    assert.ok(!savedText.includes(TEST_API_KEY), '保存后的 settings.json 不应包含明文 Key');
+    assert.ok(!savedText.includes(LEGACY_TEST_KEY), '旧明文 Key 也不应残留');
+    assert.ok(
+      String(saved.promptOverrides?.answerSystem || '').includes(promptMarker),
+      '开发者提示词应随设置一起持久化',
+    );
+    pass('设置页：API Key 加密保存，settings.json 不含明文 Key');
+
+    // 重新加载页面：验证登录会话、解密读回 Key 与提示词覆盖仍然生效。
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForSelector('.app-shell, .auth-page', { timeout: 30000 });
+    await ensureLoggedIn();
+    if (!(await page.locator('.settings-page').count())) await nav('设置');
+    await page.waitForSelector('.settings-page', { timeout: 15000 });
+    await page.waitForSelector('#settings-api-key', { timeout: 10000 });
+    assert.equal(await page.locator('#settings-api-key').inputValue(), TEST_API_KEY, '应能从系统安全存储解密读回 Key');
+    await page.waitForSelector('.settings-prompt-block', { timeout: 8000 });
+    assert.ok(
+      (await page.locator('#prompt-answer-system').inputValue()).includes(promptMarker),
+      '重新加载后开发者提示词修改应仍然生效',
+    );
+    pass('重新加载后仍能从加密存储解密读回 Key，提示词修改仍生效');
+
+    // 恢复提示词默认值并关闭开发者模式。
+    await page.locator('.settings-prompt-block').first().getByRole('button', { name: '恢复本类默认' }).click();
+    await page.locator('.settings-prompt-editor .settings-actions-buttons button.btn-primary').click();
+    await page.waitForFunction(
+      () => {
+        const btn = document.querySelector('.settings-prompt-editor .settings-actions-buttons button.btn-primary');
+        return Boolean(btn && btn.disabled && !(btn.textContent || '').includes('保存中'));
+      },
+      null,
+      { timeout: 8000 },
+    );
+    const restoredText = fs.readFileSync(savedPath, 'utf8');
+    assert.ok(!restoredText.includes(promptMarker), '恢复默认后自定义提示词应从设置中移除');
+    assert.ok(restoredText.includes('apiKeyEncrypted'), '恢复提示词不应影响 API Key 密文');
+    await devSwitch.click();
+    await page.waitForSelector('.settings-prompt-block', { state: 'detached', timeout: 8000 });
+    pass('提示词可修改保存、重新加载后仍生效，并能恢复默认');
+
+    // 退出登录 -> 输入账号密码重新登录。
+    await page.getByRole('button', { name: '退出登录' }).first().click();
+    await page.waitForSelector('.modal', { timeout: 5000 });
+    await page.locator('.modal').getByRole('button', { name: '退出登录' }).click();
+    await page.waitForSelector('.auth-page', { timeout: 20000 });
+    await ensureLoggedIn();
+    if (!(await page.locator('.settings-page').count())) await nav('设置');
+    await page.waitForSelector('.settings-page', { timeout: 15000 });
+    assert.ok((await page.locator('.settings-page').innerText()).includes(E2E_USERNAME), '重新登录后应显示当前账号');
+    pass('设置页：退出登录、重新输入账号密码登录成功');
+
+    // 清空全部学习数据，保留账号与 AI 设置。
+    await page.getByRole('button', { name: '清空知识库' }).click();
+    await page.waitForSelector('.modal', { timeout: 5000 });
+    await page.locator('.modal').getByRole('button', { name: '确认清空' }).click();
+    await toastContains('已清空全部学习数据');
+    await page.waitForTimeout(500);
+    const statValues = await page.locator('.settings-data-stat-value').allInnerTexts();
+    assert.ok(
+      statValues.length >= 4 && statValues.slice(0, 4).every((value) => value.trim() === '0'),
+      `清空后知识库统计应全部为 0，实际：${statValues.join(',')}`,
+    );
+    assert.ok((await page.locator('.settings-page').innerText()).includes(E2E_USERNAME), '清空后账号应保留');
+    assert.equal(await page.locator('#settings-api-key').inputValue(), TEST_API_KEY, '清空后 AI 设置与 Key 应保留');
+    await nav('知识库');
+    await page.waitForSelector('.lib-page', { timeout: 8000 });
+    await page.waitForTimeout(500);
+    assert.ok(
+      (await page.locator('.lib-page').innerText()).includes('知识版图还是一张白纸'),
+      '清空后知识库应为空',
+    );
+    pass('清空知识库：学习数据清零，账号与 AI 配置保留');
+  } else {
+    await devSwitch.click();
+    await page.waitForSelector('.settings-prompt-block', { state: 'detached', timeout: 8000 });
+  }
 
   /* ------------------------------------------------------------------ */
   console.log('\n13. 页面错误检查');

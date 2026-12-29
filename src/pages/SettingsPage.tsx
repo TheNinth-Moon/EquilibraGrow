@@ -7,6 +7,7 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
+  Code2,
   Cpu,
   Database,
   Download,
@@ -18,6 +19,7 @@ import {
   Info,
   KeyRound,
   Layers,
+  LogOut,
   PlugZap,
   RefreshCw,
   RotateCcw,
@@ -25,16 +27,26 @@ import {
   Save,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Upload,
   UserRound,
   Waypoints,
   XCircle,
 } from 'lucide-react';
 import { useAppStore } from '../store';
-import type { AISettings, ExportPayload } from '../types';
+import { useAuthStore } from '../auth';
+import type { AISettings, ExportPayload, PromptOverrides } from '../types';
 import type { AppInfo } from '../global';
 import * as platform from '../platform';
 import { testConnection } from '../ai/service';
+import {
+  DEFAULT_PROMPTS,
+  PROMPT_KIND_META,
+  PROMPT_VARIABLES,
+  promptOverride,
+  type PromptKind,
+  type PromptPart,
+} from '../ai/prompts';
 import { validateImportPayload } from '../lib/transfer';
 import { formatDate } from '../lib/date';
 import { ConfirmDialog, Modal, PageHeader } from '../components/ui';
@@ -42,7 +54,23 @@ import { BrandMark } from '../components/BrandMark';
 import '../styles/settings.css';
 
 type AIField = 'mode' | 'baseUrl' | 'apiKey' | 'model' | 'temperature' | 'fallbackToMock';
-type PrefField = 'userName' | 'remindersEnabled';
+type PrefField = 'remindersEnabled';
+
+const PROMPT_KINDS: PromptKind[] = ['answer', 'explain', 'quiz'];
+const PROMPT_PARTS: PromptPart[] = ['system', 'user'];
+
+type PromptDraftMap = Record<PromptKind, { system: string; user: string }>;
+
+function buildPromptDrafts(source: AISettings): PromptDraftMap {
+  const drafts = {} as PromptDraftMap;
+  for (const kind of PROMPT_KINDS) {
+    drafts[kind] = {
+      system: promptOverride(kind, 'system', source),
+      user: promptOverride(kind, 'user', source),
+    };
+  }
+  return drafts;
+}
 
 type ImportModalState =
   | { stage: 'error'; error: string }
@@ -63,7 +91,10 @@ export function SettingsPage() {
   const exportKB = useAppStore((s) => s.exportKB);
   const importKB = useAppStore((s) => s.importKB);
   const resetDemo = useAppStore((s) => s.resetDemo);
+  const clearKnowledgeBase = useAppStore((s) => s.clearKnowledgeBase);
   const toast = useAppStore((s) => s.toast);
+  const account = useAuthStore((s) => s.account);
+  const logout = useAuthStore((s) => s.logout);
 
   /* ----------------------------- 本地表单 ----------------------------- */
   const [form, setForm] = useState<AISettings>(() => ({ ...settings }));
@@ -86,8 +117,13 @@ export function SettingsPage() {
 
   /* ----------------------------- 其他 ----------------------------- */
   const [resetOpen, setResetOpen] = useState(false);
+  const [clearOpen, setClearOpen] = useState(false);
+  const [logoutOpen, setLogoutOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const [folderBusy, setFolderBusy] = useState(false);
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
+  const [promptDrafts, setPromptDrafts] = useState<PromptDraftMap>(() => buildPromptDrafts(settings));
+  const [savingPrompts, setSavingPrompts] = useState(false);
 
   const aiDirty =
     form.mode !== settings.mode ||
@@ -96,10 +132,19 @@ export function SettingsPage() {
     form.model !== settings.model ||
     form.temperature !== settings.temperature ||
     form.fallbackToMock !== settings.fallbackToMock;
-  const prefsDirty = form.userName !== settings.userName || form.remindersEnabled !== settings.remindersEnabled;
+  const prefsDirty = form.remindersEnabled !== settings.remindersEnabled;
+
+  const promptDirty = useMemo(() => {
+    const source = buildPromptDrafts(settings);
+    return PROMPT_KINDS.some((kind) =>
+      PROMPT_PARTS.some((part) => promptDrafts[kind][part] !== source[kind][part]),
+    );
+  }, [promptDrafts, settings]);
 
   const dirtyRef = useRef({ ai: aiDirty, prefs: prefsDirty });
   dirtyRef.current = { ai: aiDirty, prefs: prefsDirty };
+  const promptDirtyRef = useRef(promptDirty);
+  promptDirtyRef.current = promptDirty;
 
   // 外部设置变化时（例如别处切换了回退模式），只同步未在编辑的部分，避免覆盖用户正在填写的内容
   useEffect(() => {
@@ -114,11 +159,16 @@ export function SettingsPage() {
         next.fallbackToMock = settings.fallbackToMock;
       }
       if (!dirtyRef.current.prefs) {
-        next.userName = settings.userName;
         next.remindersEnabled = settings.remindersEnabled;
       }
       return next;
     });
+  }, [settings]);
+
+  // 设置里的提示词被外部改动时（未编辑时）同步到编辑区；正在编辑则保留草稿。
+  useEffect(() => {
+    if (promptDirtyRef.current) return;
+    setPromptDrafts(buildPromptDrafts(settings));
   }, [settings]);
 
   useEffect(() => {
@@ -233,15 +283,54 @@ export function SettingsPage() {
   const handleSavePrefs = async () => {
     if (savingPrefs) return;
     setSavingPrefs(true);
-    const userName = form.userName.trim() || '学习者';
     try {
-      await updateSettings({ userName, remindersEnabled: form.remindersEnabled });
-      setForm((prev) => ({ ...prev, userName }));
+      await updateSettings({ remindersEnabled: form.remindersEnabled });
       toast('学习与提醒设置已保存。', 'success');
     } catch (error) {
       toast(`保存失败：${error instanceof Error ? error.message : String(error)}`, 'error');
     } finally {
       setSavingPrefs(false);
+    }
+  };
+
+  /* ----------------------------- 开发者模式 · 提示词 ----------------------------- */
+
+  const updatePromptDraft = (kind: PromptKind, part: PromptPart, value: string) => {
+    setPromptDrafts((prev) => ({ ...prev, [kind]: { ...prev[kind], [part]: value } }));
+  };
+
+  const resetPromptKind = (kind: PromptKind) => {
+    setPromptDrafts((prev) => ({
+      ...prev,
+      [kind]: { system: DEFAULT_PROMPTS[kind].system, user: DEFAULT_PROMPTS[kind].user },
+    }));
+  };
+
+  const handleToggleDeveloperMode = async () => {
+    await updateSettings({ developerMode: !settings.developerMode });
+  };
+
+  const handleSavePrompts = async () => {
+    if (savingPrompts) return;
+    setSavingPrompts(true);
+    try {
+      const next: PromptOverrides = { ...(settings.promptOverrides ?? {}) };
+      for (const kind of PROMPT_KINDS) {
+        for (const part of PROMPT_PARTS) {
+          const key = `${kind}${part === 'system' ? 'System' : 'User'}` as keyof PromptOverrides;
+          const value = promptDrafts[kind][part];
+          const fallback = DEFAULT_PROMPTS[kind][part];
+          // 留空或与默认模板相同，都视为使用默认值，不额外保存覆盖。
+          if (!value.trim() || value === fallback) delete next[key];
+          else next[key] = value;
+        }
+      }
+      await updateSettings({ promptOverrides: next });
+      toast('提示词已保存，之后的 AI 调用会使用新模板。', 'success');
+    } catch (error) {
+      toast(`提示词保存失败：${error instanceof Error ? error.message : String(error)}`, 'error');
+    } finally {
+      setSavingPrompts(false);
     }
   };
 
@@ -352,6 +441,26 @@ export function SettingsPage() {
     toast('已恢复为示例知识库，AI 设置保持不变。', 'success');
   };
 
+  const handleClearKnowledgeBase = () => {
+    clearKnowledgeBase();
+    setClearOpen(false);
+    toast('已清空全部学习数据；账号、AI 设置与提示词已保留。', 'success');
+  };
+
+  const handleLogout = async () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await logout();
+      setLogoutOpen(false);
+      window.location.reload();
+    } catch (error) {
+      toast(`退出登录失败：${error instanceof Error ? error.message : String(error)}`, 'error');
+    } finally {
+      setLoggingOut(false);
+    }
+  };
+
   /* ------------------------------------------------------------------ */
   /* 渲染                                                                */
   /* ------------------------------------------------------------------ */
@@ -361,10 +470,45 @@ export function SettingsPage() {
       <PageHeader
         eyebrow="SETTINGS · 本地优先"
         title="设置"
-        subtitle="AI 接入、学习提醒与数据备份都集中在这里。你的知识库与设置默认只保存在这台电脑上，由你决定何时导出、导入或重置。"
+        subtitle="账号、AI 接入、学习提醒与数据备份都集中在这里。你的知识库与设置默认只保存在这台电脑上，由你决定何时导出、导入或重置。"
       />
 
       <div className="settings-stack">
+        {/* ------------------------------ 本地账号 ------------------------------ */}
+        <section className="settings-section card" aria-labelledby="settings-account-title">
+          <header className="settings-section-head">
+            <div className="settings-section-icon is-pine">
+              <UserRound size={19} />
+            </div>
+            <div className="settings-section-heading">
+              <div className="settings-section-kicker">ACCOUNT · 本地账号</div>
+              <h2 className="settings-section-title serif" id="settings-account-title">
+                本地账号
+              </h2>
+              <p className="settings-section-sub">
+                当前使用本机账号登录，账号、知识库与设置都只保存在这台电脑。账号服务已按可替换的服务端接口设计，后续接入云端时无需改动登录界面。
+              </p>
+            </div>
+          </header>
+          <div className="settings-section-body">
+            <div className="settings-data-row">
+              <div className="settings-data-row-icon">
+                <UserRound size={16} />
+              </div>
+              <div className="settings-data-row-text">
+                <div className="settings-data-row-title">{account?.username ?? '学习者'}</div>
+                <div className="settings-data-row-desc">
+                  密码以加盐哈希保存在 account.json 中，不保存明文。退出后需要重新输入密码；知识库与设置不会被清除。
+                </div>
+              </div>
+              <button type="button" className="btn btn-secondary" onClick={() => setLogoutOpen(true)}>
+                <LogOut size={15} />
+                退出登录
+              </button>
+            </div>
+          </div>
+        </section>
+
         {/* ------------------------------ AI 接入 ------------------------------ */}
         <section className="settings-section card" aria-labelledby="settings-ai-title">
           <header className="settings-section-head">
@@ -421,7 +565,7 @@ export function SettingsPage() {
                   <>
                     <Info size={14} />
                     <span>
-                      接口模式会把问题、知识库概览等必要内容发送到下面填写的服务；若服务无需鉴权，API Key 可以留空。
+                      接口模式只会把你的问题与当前提示词发送到下面填写的服务，不会附带个人知识库内容；若服务无需鉴权，API Key 可以留空。
                     </span>
                   </>
                 )}
@@ -451,7 +595,11 @@ export function SettingsPage() {
                       {aiErrors.baseUrl}
                     </div>
                   ) : (
-                    <div className="field-hint">兼容 OpenAI Chat Completions 的接口，通常以 /v1 结尾。</div>
+                    <div className="field-hint">
+                      兼容 OpenAI Chat Completions 的接口，通常以 /v1 结尾。例如 DeepSeek 填
+                      https://api.deepseek.com/v1，通义千问填 https://dashscope.aliyuncs.com/compatible-mode/v1；
+                      也可以直接填完整的 /chat/completions 地址。
+                    </div>
                   )}
                 </div>
 
@@ -481,9 +629,9 @@ export function SettingsPage() {
                 </div>
 
                 <div className="field">
-                  <label className="field-label" htmlFor="settings-api-key">
-                    API Key
-                    <span className="optional">仅保存在本机</span>
+                    <label className="field-label" htmlFor="settings-api-key">
+                      API Key
+                      <span className="optional">系统加密保存</span>
                   </label>
                   <div className="settings-key-wrap">
                     <input
@@ -508,17 +656,17 @@ export function SettingsPage() {
                   </div>
                   <div className="field-hint settings-key-hint">
                     <KeyRound size={12} />
-                    仅保存在本机 settings.json，不会写入知识库导出文件。
+                    使用系统安全存储（Windows 上为 DPAPI）加密后保存在本机 settings.json，不再保存明文；旧版明文 Key 首次读取时会自动迁移为密文。Key 不会写入知识库导出文件。
                   </div>
                 </div>
 
                 <div className="field settings-field-wide">
                   <div className="field-label">
-                    <label htmlFor="settings-temperature">温度</label>
+                    <label htmlFor="settings-temperature">温度（回答的随机程度）</label>
                     <span className="settings-temp-value">{form.temperature.toFixed(2)}</span>
                   </div>
                   <div className="settings-temp-row">
-                    <span className="settings-temp-edge">0 · 稳定</span>
+                    <span className="settings-temp-edge">0 · 更保守稳定</span>
                     <input
                       id="settings-temperature"
                       type="range"
@@ -529,10 +677,10 @@ export function SettingsPage() {
                       aria-valuetext={`温度 ${form.temperature.toFixed(2)}`}
                       onChange={(e) => updateAI({ temperature: Number(e.target.value) })}
                     />
-                    <span className="settings-temp-edge">发散 · 1</span>
+                    <span className="settings-temp-edge">更发散 · 1</span>
                   </div>
                   <div className="field-hint">
-                    越低回答越稳定、越贴近给定材料；越高越发散。学习场景推荐 0.3–0.5。
+                    温度只影响 AI 措辞的随机程度，不是知识本身的“温度”。0 更保守、每次回答更接近，适合概念解释与复习；越高措辞越多样、越发散，也更容易跑题。学习场景推荐 0.3–0.5，默认 0.4。
                   </div>
                 </div>
 
@@ -605,6 +753,150 @@ export function SettingsPage() {
           </div>
         </section>
 
+        {/* ------------------------------ 开发者模式 · AI 提示词 ------------------------------ */}
+        <section className="settings-section card" aria-labelledby="settings-dev-title">
+          <header className="settings-section-head">
+            <div className="settings-section-icon is-plum">
+              <Code2 size={19} />
+            </div>
+            <div className="settings-section-heading">
+              <div className="settings-section-kicker">DEVELOPER MODE · PROMPTS</div>
+              <h2 className="settings-section-title serif" id="settings-dev-title">
+                开发者模式 · AI 提示词
+              </h2>
+              <p className="settings-section-sub">
+                查看并修改实际发送给 AI 的 System / User 消息模板。默认关闭以避免误改；开启后可逐项编辑，保存后立即生效。
+              </p>
+            </div>
+            <span className={`settings-status ${settings.developerMode ? 'is-live' : 'is-soft'}`}>
+              <Code2 size={14} />
+              {settings.developerMode ? '开发者模式已开启' : '开发者模式已关闭'}
+            </span>
+          </header>
+
+          <div className="settings-section-body">
+            <div className="settings-toggle-row">
+              <div className="settings-toggle-text">
+                <div className="settings-toggle-title">打开开发者模式</div>
+                <div className="settings-toggle-hint">
+                  问答回答与关键词解释的提示词不会注入个人知识库内容：AI 先生成独立的回答，应用再在本机抽取要点、生成待整理小结并关联知识库。提示词只会随请求发送给你配置的 AI 服务。
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.developerMode}
+                aria-label="开发者模式"
+                className={`settings-switch ${settings.developerMode ? 'is-on' : ''}`}
+                onClick={() => void handleToggleDeveloperMode()}
+              >
+                <span className="settings-switch-knob" />
+              </button>
+            </div>
+
+            {settings.developerMode && (
+              <div className="settings-prompt-editor">
+                {settings.mode !== 'openai' && (
+                  <div className="settings-mode-note">
+                    <Info size={14} />
+                    <span>
+                      当前是演示模式，演示模式不调用模型。切换到「OpenAI 兼容接口」并保存后，下面保存的模板会用于真实 AI 调用。
+                    </span>
+                  </div>
+                )}
+
+                {PROMPT_KINDS.map((kind) => (
+                  <section className="settings-prompt-block" key={kind} aria-labelledby={`prompt-title-${kind}`}>
+                    <header className="settings-prompt-head">
+                      <div>
+                        <h3 className="settings-prompt-title" id={`prompt-title-${kind}`}>
+                          {PROMPT_KIND_META[kind].label}
+                        </h3>
+                        <p className="settings-prompt-desc">{PROMPT_KIND_META[kind].description}</p>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => resetPromptKind(kind)}
+                      >
+                        <RotateCcw size={13} />
+                        恢复本类默认
+                      </button>
+                    </header>
+
+                    {PROMPT_PARTS.map((part) => {
+                      const label = part === 'system' ? 'System 提示词' : 'User 提示词';
+                      const value = promptDrafts[kind][part];
+                      const isDefault = value === DEFAULT_PROMPTS[kind][part];
+                      return (
+                        <div className="settings-prompt-field" key={part}>
+                          <label className="settings-prompt-label" htmlFor={`prompt-${kind}-${part}`}>
+                            <span>{label}</span>
+                            <span className="settings-prompt-state">
+                              {isDefault ? '使用默认模板' : '自定义'} · {value.length} 字
+                            </span>
+                          </label>
+                          <textarea
+                            id={`prompt-${kind}-${part}`}
+                            className="input settings-prompt-textarea"
+                            value={value}
+                            rows={part === 'system' ? 5 : 14}
+                            spellCheck={false}
+                            onChange={(e) => updatePromptDraft(kind, part, e.target.value)}
+                          />
+                        </div>
+                      );
+                    })}
+
+                    <div className="settings-prompt-vars">
+                      <span className="settings-prompt-vars-label">可用变量</span>
+                      {PROMPT_VARIABLES[kind].map((variable) => (
+                        <code key={variable.token} title={variable.description}>
+                          {variable.token} · {variable.description}
+                        </code>
+                      ))}
+                    </div>
+                  </section>
+                ))}
+
+                <div className="settings-actions">
+                  <div className={`settings-actions-state ${promptDirty ? 'is-dirty' : ''}`}>
+                    {promptDirty ? (
+                      <>
+                        <span className="settings-dirty-dot" />
+                        有未保存的提示词修改
+                      </>
+                    ) : (
+                      <>
+                        <Check size={13} />
+                        当前提示词已保存
+                      </>
+                    )}
+                  </div>
+                  <div className="settings-actions-buttons">
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => void handleSavePrompts()}
+                      disabled={savingPrompts || !promptDirty}
+                    >
+                      {savingPrompts ? <span className="spinner" /> : <Save size={15} />}
+                      {savingPrompts ? '保存中…' : '保存提示词'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="settings-data-note">
+                  <Info size={14} />
+                  <span>
+                    变量在实际调用时替换为真实内容；未识别的变量会保持原样。把某项留空或改回默认模板后保存，即恢复该项默认值。
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
+
         {/* ------------------------------ 学习与提醒 ------------------------------ */}
         <section className="settings-section card" aria-labelledby="settings-learning-title">
           <header className="settings-section-head">
@@ -617,7 +909,7 @@ export function SettingsPage() {
                 学习与提醒
               </h2>
               <p className="settings-section-sub">
-                称呼会出现在问候与个人知识库里；提醒只发生在应用内，不会打扰系统通知栏。
+                问候使用本地账号的用户名；提醒只发生在应用内，不会打扰系统通知栏。
               </p>
             </div>
             <span className="settings-status is-soft">
@@ -627,29 +919,6 @@ export function SettingsPage() {
           </header>
 
           <div className="settings-section-body">
-            <div className="settings-form-row">
-              <div className="settings-form-label">
-                <label htmlFor="settings-username">学习称呼</label>
-                <div className="field-hint">
-                  用于首页问候与个人知识库，例如「小林」。留空保存会恢复为「学习者」。
-                </div>
-              </div>
-              <div className="settings-form-control">
-                <div className="settings-name-wrap">
-                  <UserRound size={15} />
-                  <input
-                    id="settings-username"
-                    className="input"
-                    type="text"
-                    value={form.userName}
-                    placeholder="学习者"
-                    maxLength={20}
-                    onChange={(e) => updatePrefs({ userName: e.target.value })}
-                  />
-                </div>
-              </div>
-            </div>
-
             <div className="settings-form-row">
               <div className="settings-form-label">
                 <div className="settings-form-label-title">在应用内提醒复习与待巩固</div>
@@ -830,6 +1099,22 @@ export function SettingsPage() {
 
               <div className="settings-data-row is-danger">
                 <div className="settings-data-row-icon">
+                  <Trash2 size={16} />
+                </div>
+                <div className="settings-data-row-text">
+                  <div className="settings-data-row-title">清空全部学习数据</div>
+                  <div className="settings-data-row-desc">
+                    删除全部知识条目、依赖、学习路径、问答历史、待整理、通知、纠错与复习记录；保留账号、AI 设置与提示词。此操作不可撤销，建议先导出备份。
+                  </div>
+                </div>
+                <button type="button" className="btn btn-danger-soft" onClick={() => setClearOpen(true)}>
+                  <Trash2 size={15} />
+                  清空知识库
+                </button>
+              </div>
+
+              <div className="settings-data-row is-danger">
+                <div className="settings-data-row-icon">
                   <RotateCcw size={16} />
                 </div>
                 <div className="settings-data-row-text">
@@ -848,7 +1133,7 @@ export function SettingsPage() {
             <div className="settings-data-note">
               <Info size={14} />
               <span>
-                导出文件不包含 AI 设置、API Key、通知、待整理草稿与纠错记录；导入的「替换」模式会清空这些本机记录，建议先导出备份。
+                导出文件不包含 AI 设置、API Key、通知、待整理草稿与纠错记录；API Key 使用系统安全存储加密后保存在本机。导入的「替换」模式会清空这些本机记录，建议先导出备份。
               </span>
             </div>
           </div>
@@ -1198,6 +1483,32 @@ export function SettingsPage() {
         tone="danger"
         onClose={() => setResetOpen(false)}
         onConfirm={handleResetDemo}
+      />
+
+      {/* ------------------------------ 清空知识库 Confirm ------------------------------ */}
+      <ConfirmDialog
+        open={clearOpen}
+        title="清空全部学习数据？"
+        description="将删除全部知识条目、依赖、学习路径、问答历史、待整理、通知、纠错与复习记录，且无法撤销。账号、AI 设置与开发者提示词会保留。建议先导出备份。"
+        confirmLabel="确认清空"
+        cancelLabel="取消"
+        tone="danger"
+        onClose={() => setClearOpen(false)}
+        onConfirm={handleClearKnowledgeBase}
+      />
+
+      {/* ------------------------------ 退出登录 Confirm ------------------------------ */}
+      <ConfirmDialog
+        open={logoutOpen}
+        title="退出登录？"
+        description="退出后需要重新输入用户名和密码。知识库、账号、AI 设置与提示词都会保留在本机。"
+        confirmLabel={loggingOut ? '正在退出…' : '退出登录'}
+        cancelLabel="取消"
+        tone="primary"
+        onClose={() => {
+          if (!loggingOut) setLogoutOpen(false);
+        }}
+        onConfirm={() => void handleLogout()}
       />
     </div>
   );

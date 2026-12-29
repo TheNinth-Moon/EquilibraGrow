@@ -15,6 +15,8 @@ import { PendingPage } from './pages/PendingPage';
 import { DraftsPage } from './pages/DraftsPage';
 import { NotificationsPage } from './pages/NotificationsPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { LoginPage } from './pages/LoginPage';
+import { useAuthStore } from './auth';
 
 function ScrollReset() {
   const { pathname } = useLocation();
@@ -39,11 +41,30 @@ function Splash() {
 export default function App() {
   const hydrated = useAppStore((s) => s.hydrated);
   const hydrate = useAppStore((s) => s.hydrate);
+  const authLoaded = useAuthStore((s) => s.loaded);
+  const account = useAuthStore((s) => s.account);
+  const hydrateAuth = useAuthStore((s) => s.hydrate);
+  const settingsUserName = useAppStore((s) => s.settings.userName);
+  const profileName = useAppStore((s) => s.kb.profile.name);
+  const updateSettings = useAppStore((s) => s.updateSettings);
 
   useEffect(() => {
     void hydrate();
   }, [hydrate]);
 
+  useEffect(() => {
+    void hydrateAuth();
+  }, [hydrateAuth]);
+
+  // 问候与个人知识库统一使用本地账号的用户名，保持两处显示一致。
+  useEffect(() => {
+    if (!account || !hydrated) return;
+    if (settingsUserName === account.username && profileName === account.username) return;
+    void updateSettings({ userName: account.username });
+  }, [account, hydrated, settingsUserName, profileName, updateSettings]);
+
+  if (!authLoaded) return <Splash />;
+  if (!account) return <LoginPage />;
   if (!hydrated) return <Splash />;
 
   return (

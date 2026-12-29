@@ -1,6 +1,7 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, safeStorage } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
+const { createAccountService } = require('./accounts.cjs');
 
 const STATE_FILE = 'knowledge-base.json';
 const SETTINGS_FILE = 'settings.json';
@@ -59,6 +60,9 @@ try {
 } catch (error) {
   console.error('[EquilibraGrow] 创建数据目录失败', error);
 }
+
+// 账号服务适配层：当前为本地账号；后续接入云端登录时替换这里的 provider 实现即可。
+const accountService = createAccountService({ filePath: path.join(DATA_DIR, 'account.json') });
 
 // 让 Electron 的运行配置目录稳定为英文路径；便携版/启动器会自行传入
 // --user-data-dir，避免低完整性环境无法写入 %APPDATA%。
@@ -125,15 +129,70 @@ function writeJsonAtomic(name, value) {
   }
 }
 
+/**
+ * 设置项中的 API Key 使用操作系统级加密保存：
+ * - Windows：DPAPI（Electron safeStorage）
+ * - 磁盘上只保留 apiKeyEncrypted（base64 密文），不保存 apiKey 明文
+ * - 旧版本的明文 apiKey 会在首次读取时自动迁移为密文
+ */
+function loadSettingsForRenderer() {
+  const raw = readJson(SETTINGS_FILE);
+  if (!raw || typeof raw !== 'object') return raw;
+  const copy = { ...raw };
+  delete copy.apiKeyEncrypted;
+  if (typeof copy.apiKey === 'string' && copy.apiKey) {
+    // 旧明文迁移
+    try {
+      if (safeStorage.isEncryptionAvailable()) {
+        const encrypted = safeStorage.encryptString(copy.apiKey).toString('base64');
+        const persisted = { ...raw };
+        delete persisted.apiKey;
+        persisted.apiKeyEncrypted = encrypted;
+        writeJsonAtomic(SETTINGS_FILE, persisted);
+      }
+    } catch (error) {
+      console.error('[EquilibraGrow] API Key 加密迁移失败', error);
+    }
+    return copy;
+  }
+  if (typeof raw.apiKeyEncrypted === 'string' && raw.apiKeyEncrypted) {
+    try {
+      copy.apiKey = safeStorage.decryptString(Buffer.from(raw.apiKeyEncrypted, 'base64'));
+    } catch (error) {
+      console.error('[EquilibraGrow] API Key 解密失败', error);
+      copy.apiKey = '';
+    }
+  } else {
+    copy.apiKey = '';
+  }
+  return copy;
+}
+
+function saveSettingsFromRenderer(settings) {
+  if (!settings || typeof settings !== 'object') throw new Error('设置数据格式不正确');
+  const persisted = { ...settings };
+  const apiKey = typeof persisted.apiKey === 'string' ? persisted.apiKey.trim() : '';
+  delete persisted.apiKey;
+  delete persisted.apiKeyEncrypted;
+  if (apiKey) {
+    if (!safeStorage.isEncryptionAvailable()) {
+      throw new Error('当前系统安全存储不可用，无法加密保存 API Key。');
+    }
+    persisted.apiKeyEncrypted = safeStorage.encryptString(apiKey).toString('base64');
+  }
+  writeJsonAtomic(SETTINGS_FILE, persisted);
+}
+
 function normalizeEndpoint(baseUrl) {
   const raw = String(baseUrl || '').trim().replace(/\/+$/, '');
   if (!raw) throw new Error('请先在设置中填写 API Base URL');
   if (/\/chat\/completions$/i.test(raw)) return raw;
   try {
     const url = new URL(raw);
-    if (/\/v1$/i.test(url.pathname.replace(/\/+$/, ''))) return `${raw}/chat/completions`;
-    if (/\/v1\//i.test(url.pathname)) return `${raw}/chat/completions`;
-    return `${raw}/v1/chat/completions`;
+    // 只填域名时补 /v1；已经带版本路径（/v1、/compatible-mode/v1、/api/paas/v4、/api/v3 等）
+    // 时直接拼 /chat/completions，兼容 DeepSeek、通义、智谱、豆包、Kimi、硅基流动等。
+    if (!url.pathname || url.pathname === '/') return `${raw}/v1/chat/completions`;
+    return `${raw}/chat/completions`;
   } catch {
     throw new Error('API Base URL 格式不正确，例如 https://api.openai.com/v1');
   }
@@ -216,7 +275,7 @@ function registerIpc() {
 
   ipcMain.handle('equilibragrow:load-settings', async () => {
     try {
-      return readJson(SETTINGS_FILE);
+      return loadSettingsForRenderer();
     } catch (error) {
       console.error('[EquilibraGrow] load-settings 失败', error);
       return null;
@@ -225,10 +284,43 @@ function registerIpc() {
 
   ipcMain.handle('equilibragrow:save-settings', async (_event, settings) => {
     try {
-      writeJsonAtomic(SETTINGS_FILE, settings);
+      saveSettingsFromRenderer(settings);
       return { ok: true };
     } catch (error) {
       console.error('[EquilibraGrow] save-settings 失败', error);
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  });
+
+  // 账号服务适配层：本地账号（用户名 + 密码哈希）。后续可替换为远端账号实现。
+  ipcMain.handle('equilibragrow:auth-session', async () => {
+    try {
+      return accountService.getSession();
+    } catch (error) {
+      return { authenticated: false, hasAccount: false, mode: 'local', error: error instanceof Error ? error.message : String(error) };
+    }
+  });
+
+  ipcMain.handle('equilibragrow:auth-register', async (_event, payload) => {
+    try {
+      return accountService.register(payload || {});
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  });
+
+  ipcMain.handle('equilibragrow:auth-login', async (_event, payload) => {
+    try {
+      return accountService.login(payload || {});
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    }
+  });
+
+  ipcMain.handle('equilibragrow:auth-logout', async () => {
+    try {
+      return accountService.logout();
+    } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
   });

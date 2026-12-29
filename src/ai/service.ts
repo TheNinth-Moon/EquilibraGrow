@@ -1,17 +1,16 @@
 import type {
   AnswerResult,
   AISettings,
-  DraftEdge,
   DraftNode,
-  DraftPath,
   ExplanationResult,
   ExploreContext,
   KnowledgeBaseState,
+  KeyPoint,
+  KnowledgeNode,
   LearningDraft,
   ProviderKind,
   QASession,
   ReviewQuestion,
-  KnowledgeNode,
 } from '../types';
 import { findNodeByName, normalizeName } from '../lib/graph';
 import { nowIso, uid } from '../lib/id';
@@ -67,7 +66,7 @@ async function runExplainWithFallback(
 ): Promise<ExplanationResult> {
   if (settings.mode === 'openai') {
     try {
-      const result = await realExplain(keyword, kb, ctx, settings);
+      const result = await realExplain(keyword, ctx, settings);
       return {
         ...result,
         provider: 'openai',
@@ -88,30 +87,34 @@ async function runExplainWithFallback(
   return runMockExplain(keyword, kb, ctx);
 }
 
-function domainNameFor(
-  kb: KnowledgeBaseState,
-  explanation: ExplanationResult,
-  existingKeywords: KnowledgeNode[],
-): string {
-  if (explanation.domainName && explanation.domainName.trim()) return explanation.domainName.trim();
-  const prereqNode = explanation.prerequisites.map((p) => findNodeByName(kb, p.name)).find(Boolean);
-  if (prereqNode) {
-    const domain = kb.domains.find((d) => d.id === prereqNode.domainId);
-    if (domain) return domain.name;
-  }
-  const keywordNode = existingKeywords.find(
-    (n) => normalizeName(n.name) === normalizeName(explanation.name),
-  );
-  if (keywordNode) {
-    const domain = kb.domains.find((d) => d.id === keywordNode.domainId);
-    if (domain) return domain.name;
-  }
-  const firstExisting = existingKeywords[0];
-  if (firstExisting) {
-    const domain = kb.domains.find((d) => d.id === firstExisting.domainId);
-    if (domain) return domain.name;
-  }
-  return '我的知识';
+function normalizeKeyPoints(kb: KnowledgeBaseState, answer: AnswerResult): KeyPoint[] {
+  const fromAnswer = (answer.keyPoints ?? [])
+    .map((point) => ({
+      title: String(point.title ?? '').trim(),
+      detail: String(point.detail ?? '').trim(),
+      domain: point.domain?.trim() || undefined,
+    }))
+    .filter((point) => point.title && point.detail)
+    .slice(0, 6);
+  if (fromAnswer.length) return fromAnswer;
+
+  // 兼容尚未返回 keyPoints 的回答（例如旧演示数据）：退回到从关键词中提取候选要点。
+  return uniqStrings(answer.keywords)
+    .slice(0, 4)
+    .map((keyword) => {
+      const existing = findNodeByName(kb, keyword);
+      const domain = existing
+        ? kb.domains.find((d) => d.id === existing.domainId)?.name
+        : undefined;
+      return {
+        title: keyword,
+        detail: existing
+          ? existing.summary.replace(/\[\[|\]\]/g, '').slice(0, 180)
+          : (answer.summary || '本次回答中的一个要点').slice(0, 180),
+        domain,
+      };
+    })
+    .filter((point) => point.title && point.detail);
 }
 
 function buildDraftFromAnswer(
@@ -119,7 +122,6 @@ function buildDraftFromAnswer(
   input: {
     question: string;
     answer: AnswerResult;
-    explanations: ExplanationResult[];
     provider: ProviderKind;
     fallbackNotice?: string;
   },
@@ -128,86 +130,40 @@ function buildDraftFromAnswer(
   const sessionId = uid('qa');
   const draftId = uid('draft');
   const keywords = uniqStrings(input.answer.keywords).slice(0, 8);
-  const existingKeywords = keywords
-    .map((k) => findNodeByName(kb, k))
-    .filter((n): n is KnowledgeNode => Boolean(n));
+  const keyPoints = normalizeKeyPoints(kb, input.answer);
 
   const nodes: DraftNode[] = [];
-  const edges: DraftEdge[] = [];
-  const paths: DraftPath[] = [];
-  const touchedNames: string[] = existingKeywords.map((n) => n.name);
+  const touchedNames: string[] = [];
   const seenNodes = new Set<string>();
-  const seenEdges = new Set<string>();
-  const seenPaths = new Set<string>();
 
-  for (const exp of input.explanations) {
-    const existing = findNodeByName(kb, exp.name);
-    const norm = normalizeName(exp.name);
+  for (const keyword of keywords) {
+    const existing = findNodeByName(kb, keyword);
+    if (existing) touchedNames.push(existing.name);
+  }
+
+  for (const point of keyPoints) {
+    const existing = findNodeByName(kb, point.title);
     if (existing) {
       touchedNames.push(existing.name);
       continue;
     }
-    if (seenNodes.has(norm)) continue;
+    const norm = normalizeName(point.title);
+    if (!norm || seenNodes.has(norm)) continue;
     seenNodes.add(norm);
-    const domainName = domainNameFor(kb, exp, existingKeywords);
-    const sources =
-      exp.sources && exp.sources.length
-        ? exp.sources
-        : [{ kind: 'ai' as const, label: sourceLabel(exp.provider ?? input.provider) }];
     nodes.push({
       tempId: uid('dn'),
-      name: exp.name,
-      aliases: exp.aliases ?? [],
-      summary: exp.summary,
-      plainSummary: exp.plainSummary,
-      preface: exp.preface,
-      keywords: uniqStrings(exp.keywords),
-      tags: exp.tags ?? [],
-      domainName,
-      sources,
+      name: point.title,
+      aliases: [],
+      summary: point.detail,
+      keywords: [point.title],
+      tags: point.domain ? [point.domain] : [],
+      domainName: point.domain || '问答要点',
+      sources: [{ kind: 'ai', label: sourceLabel(input.provider), note: '由回答要点抽取' }],
       existingId: null,
+      explained: false,
       selected: true,
       updateExisting: false,
     });
-    for (const p of exp.prerequisites) {
-      if (normalizeName(p.name) === normalizeName(exp.name)) continue;
-      const key = `${normalizeName(p.name)}->${norm}:${p.type}:${p.strength}`;
-      if (seenEdges.has(key)) continue;
-      seenEdges.add(key);
-      edges.push({
-        tempId: uid('de'),
-        fromName: p.name,
-        toName: exp.name,
-        type: p.type,
-        strength: p.strength,
-        skippable: p.skippable,
-        note: p.note,
-        selected: true,
-      });
-      const pNode = findNodeByName(kb, p.name);
-      if (pNode) touchedNames.push(pNode.name);
-    }
-    for (const p of exp.paths) {
-      const key = `${norm}:${normalizeName(p.title)}`;
-      if (seenPaths.has(key)) continue;
-      seenPaths.add(key);
-      paths.push({
-        tempId: uid('dp'),
-        targetName: exp.name,
-        title: p.title,
-        kind: p.kind,
-        description: p.description,
-        steps: p.steps.map((s) => ({ nodeName: s.nodeName, title: s.title, detail: s.detail })),
-        estimatedMinutes: p.estimatedMinutes,
-        recommended: p.recommended,
-        selected: true,
-      });
-      for (const s of p.steps) {
-        if (s.nodeName && findNodeByName(kb, s.nodeName)) {
-          touchedNames.push(findNodeByName(kb, s.nodeName)!.name);
-        }
-      }
-    }
   }
 
   const titleText = input.question.length > 60 ? `${input.question.slice(0, 60)}…` : input.question;
@@ -222,19 +178,20 @@ function buildDraftFromAnswer(
     summary:
       input.answer.summary ||
       (nodes.length ? `这次学习新增了 ${nodes.length} 个知识点，可以查看并确认入库。` : '本次问答涉及的知识已经在你的知识库中。'),
-    unresolved: input.answer.unresolved,
+    unresolved: input.answer.unresolved ?? [],
     touchedNames: uniqStrings(touchedNames),
     nodes,
-    edges,
-    paths,
+    edges: [],
+    paths: [],
   };
   const session: QASession = {
     id: sessionId,
     question: input.question,
     answer: input.answer.answer,
     keywords,
+    keyPoints,
     summary: draft.summary,
-    unresolved: input.answer.unresolved,
+    unresolved: input.answer.unresolved ?? [],
     followUps: input.answer.followUps ?? [],
     createdAt: now,
     draftId,
@@ -245,8 +202,9 @@ function buildDraftFromAnswer(
 }
 
 /**
- * 完整问答：调用当前 Provider 生成回答，并预先为“知识库里还没有的关键词”生成解释，
- * 组装成一份待整理的学习小结（不直接写入正式知识库）。
+ * 完整问答：调用当前 Provider 生成直接回答，从回答中抽取要点并组装待整理小结。
+ * 不再预先生成关键词解释，也不把个人知识库内容写入提示词；
+ * 用户点击关键词时，解释页会按需生成并在本地关联、追加到小结。
  */
 export async function ask(question: string, kb: KnowledgeBaseState): Promise<AskServiceResult> {
   const q = question.trim();
@@ -258,7 +216,7 @@ export async function ask(question: string, kb: KnowledgeBaseState): Promise<Ask
 
   if (used === 'openai') {
     try {
-      answer = await realAnswer(q, kb, settings);
+      answer = await realAnswer(q, settings);
     } catch (error) {
       if (!settings.fallbackToMock) throw error;
       fallbackNotice = `真实 AI 调用失败（${errorMessage(error)}），本次回答已切换为演示模式。`;
@@ -269,25 +227,9 @@ export async function ask(question: string, kb: KnowledgeBaseState): Promise<Ask
     answer = await mockAnswer(q, kb);
   }
 
-  const newKeywords = uniqStrings(answer.keywords)
-    .filter((k) => !findNodeByName(kb, k))
-    .slice(0, used === 'mock' ? 6 : 2);
-  const explanations: ExplanationResult[] = [];
-  for (const keyword of newKeywords) {
-    try {
-      const exp = await runExplainWithFallback(keyword, kb, { depth: 0, stack: [], plain: false }, settings);
-      if (exp.fallbackNotice) fallbackNotice = fallbackNotice ?? exp.fallbackNotice;
-      explanations.push(exp);
-    } catch (error) {
-      // 预生成失败不阻断问答：用户点击该关键词时还会再次尝试生成。
-      console.warn('[EquilibraGrow] 预生成解释失败', keyword, error);
-    }
-  }
-
   const { session, draft } = buildDraftFromAnswer(kb, {
     question: q,
     answer,
-    explanations,
     provider: used,
     fallbackNotice,
   });

@@ -1,4 +1,4 @@
-import type { AISettings, KnowledgeBaseState } from './types';
+import type { AISettings, AuthActionResult, AuthSessionInfo, KnowledgeBaseState } from './types';
 
 export interface AICompleteOptions {
   baseUrl: string;
@@ -35,6 +35,10 @@ export interface EquilibraGrowAPI {
   openDataFolder(): Promise<{ ok: boolean; error?: string }>;
   aiComplete(options: AICompleteOptions): Promise<{ ok: boolean; content?: string; error?: string }>;
   appInfo(): Promise<AppInfo>;
+  authSession(): Promise<AuthSessionInfo>;
+  authRegister(input: { username: string; password: string; remember?: boolean }): Promise<AuthActionResult>;
+  authLogin(input: { username: string; password: string; remember?: boolean }): Promise<AuthActionResult>;
+  authLogout(): Promise<{ ok: boolean; error?: string }>;
 }
 
 declare global {

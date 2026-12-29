@@ -145,6 +145,8 @@ export interface DraftNode {
   masteryIntent?: Understanding;
   /** 生成时命中的已有节点 id（接受时会重新核对） */
   existingId?: string | null;
+  /** 该草稿节点是否已经过关键词解释展开（仅由回答要点抽取的节点为 false） */
+  explained?: boolean;
   selected: boolean;
   /** 对已有节点：是否用本次内容覆盖现有简介 */
   updateExisting: boolean;
@@ -201,9 +203,13 @@ export interface LearningDraft {
 
 export interface QASession {
   id: string;
+  /** 同一对话线程的 id；早于该字段的旧会话按自身 id 视为单独线程 */
+  threadId?: string;
   question: string;
   answer: string;
   keywords: string[];
+  /** 从回答中抽取的要点，用于展示并作为待整理知识候选 */
+  keyPoints?: KeyPoint[];
   summary: string;
   unresolved: string[];
   followUps: string[];
@@ -259,9 +265,17 @@ export interface ExplanationResult {
 export interface AnswerResult {
   answer: string;
   keywords: string[];
+  /** AI 从回答中抽取的要点 */
+  keyPoints?: KeyPoint[];
   summary: string;
-  unresolved: string[];
+  unresolved?: string[];
   followUps?: string[];
+}
+
+export interface KeyPoint {
+  title: string;
+  detail: string;
+  domain?: string;
 }
 
 export interface ExploreContext {
@@ -355,6 +369,41 @@ export interface AISettings {
   fallbackToMock: boolean;
   remindersEnabled: boolean;
   userName: string;
+  /** 开发者模式：显示并允许修改 AI 提示词 */
+  developerMode: boolean;
+  promptOverrides: PromptOverrides;
+}
+
+export interface PromptOverrides {
+  answerSystem?: string;
+  answerUser?: string;
+  explainSystem?: string;
+  explainUser?: string;
+  quizSystem?: string;
+  quizUser?: string;
+}
+
+/* -------------------------------- 本地账号 -------------------------------- */
+
+export interface AccountInfo {
+  id: string;
+  username: string;
+  createdAt: string;
+}
+
+export interface AuthSessionInfo {
+  /** 当前进程是否已登录（记住登录时会跨启动保持） */
+  authenticated: boolean;
+  /** 本机是否已经创建过账号 */
+  hasAccount: boolean;
+  account?: AccountInfo;
+  mode: 'local';
+}
+
+export interface AuthActionResult {
+  ok: boolean;
+  account?: AccountInfo;
+  error?: string;
 }
 
 /* ------------------------------ 运行时 UI 状态 ------------------------------ */

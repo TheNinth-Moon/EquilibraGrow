@@ -541,7 +541,7 @@ function ExplainView() {
             type="button"
             className="explain-crumb explain-crumb--root"
             onClick={() => navigate('/')}
-            title="回到学习问答"
+            title="回到问答"
           >
             <MessageSquareText size={13} aria-hidden="true" />
             <span>问答</span>

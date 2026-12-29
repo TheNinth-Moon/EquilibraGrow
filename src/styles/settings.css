@@ -1373,3 +1373,125 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ------------------------------ 开发者模式 · 提示词编辑器 ------------------------------ */
+
+.settings-section-icon.is-plum {
+  background: var(--plum-soft);
+  color: #5f456f;
+}
+
+.settings-prompt-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 17px;
+}
+
+.settings-prompt-editor > .settings-mode-note {
+  margin-top: 0;
+}
+
+.settings-prompt-block {
+  padding: 17px 18px 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: rgba(255, 253, 248, 0.62);
+}
+
+.settings-prompt-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin-bottom: 6px;
+}
+
+.settings-prompt-title {
+  font-family: var(--font-serif);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.settings-prompt-desc {
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: var(--ink-3);
+}
+
+.settings-prompt-field {
+  margin-top: 12px;
+}
+
+.settings-prompt-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.settings-prompt-state {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--ink-3);
+}
+
+.settings-prompt-textarea {
+  display: block;
+  width: 100%;
+  min-height: 98px;
+  resize: vertical;
+  background: #fffdf8;
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.75;
+  tab-size: 2;
+}
+
+.settings-prompt-vars {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.settings-prompt-vars-label {
+  font-size: 11px;
+  color: var(--ink-3);
+}
+
+.settings-prompt-vars code {
+  padding: 2px 7px;
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  background: var(--surface-tint);
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.6;
+  white-space: normal;
+}
+
+@media (max-width: 760px) {
+  .settings-prompt-block {
+    padding: 14px;
+  }
+
+  .settings-prompt-label {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 2px;
+  }
+}

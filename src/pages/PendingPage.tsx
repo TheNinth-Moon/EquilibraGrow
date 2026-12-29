@@ -53,7 +53,7 @@ export function PendingPage() {
       navigate(`/knowledge/${target.id}`);
       return;
     }
-    toast(`「${word}」还没有进入知识库，可以通过学习问答继续展开。`, 'info');
+    toast(`「${word}」还没有进入知识库，可以通过问答继续展开。`, 'info');
   };
 
   const confirmPromote = () => {

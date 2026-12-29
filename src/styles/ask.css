@@ -3363,3 +3363,453 @@ button.explain-prereq-link:hover {
     padding-right: 18px;
   }
 }
+
+/* ==========================================================================
+   九、问答页改版：居中两行欢迎语 + 整洁输入区 + 历史/猜你想学，
+   以及聊天式追问线程（替代旧的三段流程和“最近提问”）
+   ========================================================================== */
+
+/* 首页不产生滚动：整页贴合窗口高度，内容垂直居中。 */
+.main-area:has(.ask-page--home) {
+  overflow: hidden;
+}
+
+.page.ask-page--home {
+  max-width: 1060px;
+  height: 100vh;
+  padding: clamp(22px, 4.2vh, 48px) clamp(26px, 4.4vw, 58px) clamp(18px, 3.2vh, 34px);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: clamp(18px, 3.4vh, 36px);
+  overflow: hidden;
+}
+
+.ask-home-top {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(18px, 2.8vh, 30px);
+  min-width: 0;
+}
+
+.ask-home-title {
+  margin: 0;
+  text-align: center;
+  font-family: var(--font-serif);
+  font-size: clamp(21px, 2.4vw, 33px);
+  font-weight: 700;
+  line-height: 1.5;
+  letter-spacing: 0.015em;
+  color: var(--ink);
+}
+
+.ask-home-line {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ask-home-line + .ask-home-line {
+  margin-top: 2px;
+}
+
+.ask-home-composer {
+  min-width: 0;
+}
+
+.ask-home-composer .ask-composer {
+  margin-top: 0;
+}
+
+/* 历史提问 / 猜你想学：左右两栏、小字、无多余注释。 */
+.ask-home-lists {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.16fr);
+  align-items: start;
+  min-width: 0;
+}
+
+.ask-home-col {
+  min-width: 0;
+}
+
+.ask-home-col + .ask-home-col {
+  padding-left: clamp(20px, 2.6vw, 38px);
+  border-left: 1px solid var(--line-soft);
+}
+
+.ask-home-col-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px 7px;
+}
+
+.ask-home-col-head svg {
+  flex: 0 0 auto;
+  color: var(--ochre-deep);
+  opacity: 0.9;
+}
+
+.ask-home-col-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--ink-2);
+}
+
+.ask-home-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  overflow: hidden;
+}
+
+.ask-home-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.55;
+  text-align: left;
+  transition: background 0.18s ease, color 0.18s ease, transform 0.2s var(--ease);
+}
+
+.ask-home-item:hover:not(:disabled) {
+  background: rgba(255, 253, 248, 0.76);
+  color: var(--ink);
+  transform: translateX(2px);
+}
+
+.ask-home-item:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.ask-home-item-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ask-home-item-meta {
+  flex: 0 0 auto;
+  max-width: 36%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+  color: var(--ink-3);
+}
+
+.ask-home-item-arrow {
+  flex: 0 0 auto;
+  color: var(--muted);
+  transition: color 0.18s ease;
+}
+
+.ask-home-item:hover .ask-home-item-arrow {
+  color: var(--ochre-deep);
+}
+
+.ask-home-empty {
+  padding: 6px 8px;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+/* 提交时的离场动画：欢迎与输入区向上移出，历史与推荐向两侧淡出。 */
+.page.ask-page--home.is-leaving {
+  animation: none;
+  pointer-events: none;
+}
+
+.is-leaving .ask-home-top {
+  animation: ask-home-top-out 0.32s var(--ease) both;
+}
+
+.is-leaving .ask-home-col:first-child {
+  animation: ask-home-left-out 0.3s var(--ease) both;
+}
+
+.is-leaving .ask-home-col:last-child {
+  animation: ask-home-right-out 0.3s var(--ease) both;
+}
+
+@keyframes ask-home-top-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-38px) scale(0.985);
+  }
+}
+
+@keyframes ask-home-left-out {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(-22px);
+  }
+}
+
+@keyframes ask-home-right-out {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(22px);
+  }
+}
+
+/* ------------------------------ 对话线程 ------------------------------ */
+
+.page.ask-page--session {
+  max-width: 980px;
+  padding-top: 26px;
+  padding-bottom: 64px;
+}
+
+.ask-new-btn--lg {
+  gap: 7px;
+  height: 42px;
+  padding: 0 18px;
+  border-radius: 12px;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  box-shadow: 0 10px 22px -18px rgba(28, 42, 36, 0.5);
+}
+
+.ask-new-btn--lg svg {
+  flex: 0 0 auto;
+}
+
+.ask-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 30px;
+  margin-top: 24px;
+}
+
+.ask-turn {
+  min-width: 0;
+  animation: ask-turn-in 0.48s var(--ease) both;
+}
+
+.ask-turn .ask-answer {
+  animation: ask-answer-pop 0.5s var(--ease) both;
+}
+
+.ask-turn--pending {
+  animation: ask-question-rise 0.42s var(--ease) both;
+}
+
+@keyframes ask-turn-in {
+  from {
+    opacity: 0;
+    transform: translateY(20px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ask-answer-pop {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.972);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ask-question-rise {
+  from {
+    opacity: 0;
+    transform: translateY(30px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ask-turn-question {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 9px;
+  margin: 0 0 13px;
+}
+
+.ask-turn-question p {
+  max-width: min(760px, 82%);
+  padding: 10px 15px;
+  border: 1px solid rgba(47, 111, 94, 0.2);
+  border-radius: 16px 16px 5px 16px;
+  background: linear-gradient(160deg, #eaf3ee, #e1ede6);
+  color: var(--pine-950);
+  font-size: 14.5px;
+  font-weight: 500;
+  line-height: 1.75;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ask-turn-role {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  margin-top: 2px;
+  border-radius: 50%;
+  background: linear-gradient(150deg, var(--pine-700), var(--pine-900));
+  color: #f8efdd;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  box-shadow: 0 8px 16px -11px rgba(15, 45, 38, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+/* 回答要点：从回答中抽取，点击即可继续展开。 */
+.ask-keypoints {
+  margin-top: 20px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: linear-gradient(140deg, rgba(250, 247, 239, 0.92), rgba(255, 253, 248, 0.72));
+}
+
+.ask-keypoints-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 9px;
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.ask-keypoints-head svg {
+  flex: 0 0 auto;
+  color: var(--ochre-deep);
+}
+
+.ask-keypoints-hint {
+  margin-left: 2px;
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--ink-3);
+}
+
+.ask-keypoints-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ask-keypoint {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.ask-keypoint-title {
+  flex: 0 0 auto;
+  max-width: 42%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--pine-700);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.75;
+  text-align: left;
+  transition: color 0.18s ease;
+}
+
+.ask-keypoint-title:hover {
+  color: var(--pine-950);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.ask-keypoint-detail {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.75;
+}
+
+.ask-turn .ask-draft-strip {
+  animation: ask-answer-pop 0.5s var(--ease) 0.08s both;
+}
+
+/* 矮窗口（最小高度 720）：压缩留白，保证首页不出现滚动。 */
+@media (max-height: 760px) {
+  .page.ask-page--home {
+    gap: 16px;
+    padding-top: 18px;
+    padding-bottom: 16px;
+  }
+
+  .ask-home-top {
+    gap: 16px;
+  }
+
+  .ask-home-title {
+    font-size: clamp(20px, 2.15vw, 29px);
+  }
+
+  .ask-home-item {
+    min-height: 31px;
+    padding-top: 4px;
+    padding-bottom: 4px;
+  }
+
+  .ask-composer-privacy {
+    margin-top: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ask-turn,
+  .ask-turn .ask-answer,
+  .ask-turn--pending,
+  .ask-turn .ask-draft-strip,
+  .is-leaving .ask-home-top,
+  .is-leaving .ask-home-col {
+    animation: none;
+  }
+}

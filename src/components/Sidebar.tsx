@@ -36,7 +36,7 @@ export function Sidebar() {
 
   return (
     <aside className="sidebar">
-      <button type="button" className="brand" onClick={() => navigate('/')} aria-label="回到学习问答">
+      <button type="button" className="brand" onClick={() => navigate('/')} aria-label="回到问答">
         <span className="brand-mark">
           <BrandMark size={26} />
         </span>
@@ -51,7 +51,7 @@ export function Sidebar() {
           <div className="nav-section-label">学习</div>
           <NavLink to="/" className={() => `nav-item ${isAskActive ? 'active' : ''}`}>
             <MessageSquareText size={17} strokeWidth={1.8} />
-            <span className="nav-label">学习问答</span>
+            <span className="nav-label">问答</span>
           </NavLink>
           <NavLink to="/library" className={itemClass}>
             <LibraryBig size={17} strokeWidth={1.8} />

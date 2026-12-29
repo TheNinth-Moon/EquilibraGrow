@@ -18,8 +18,16 @@ import type {
   ImportResultSummary,
   KnowledgeBaseState,
   KnowledgeNode,
+  LearningAssistantInput,
+  LearningConfirmResult,
+  LearningConversation,
   LearningDraft,
+  LearningMessage,
   LearningPath,
+  LearningProcess,
+  LearningQuizAttempt,
+  LearningSummary,
+  LearningSummaryFeedbackMessage,
   MasteryLevel,
   NodeSource,
   NodeStage,
@@ -52,6 +60,16 @@ import {
   scheduleReview,
 } from './lib/mastery';
 import { buildExportPayload, mergeImportedKB } from './lib/transfer';
+import {
+  applyBriefOnlyConstraint,
+  findKeywordConversation,
+  getBriefOnlyKeywords,
+  newKeywordConversation,
+  newLearningMessage,
+  newLearningProcess,
+  scoreToMastery,
+  scoreToUnderstanding,
+} from './lib/learning';
 import * as platform from './platform';
 
 export const DEFAULT_SETTINGS: AISettings = {
@@ -128,6 +146,7 @@ interface UIState {
   draftModalId: string | null;
   activeSessionId: string | null;
   activeDraftId: string | null;
+  activeLearningProcessId: string | null;
   exploreStack: string[];
   toast: ToastState | null;
 }
@@ -168,6 +187,33 @@ interface AppStore {
   setDraftNodeIntent: (draftId: string, tempId: string, intent: Understanding) => void;
   acceptDraft: (draftId: string) => DraftAcceptSummary;
   rejectDraft: (draftId: string) => void;
+
+  // 新主学习流程：主题对话 + 未入库关键词子对话（树）
+  createLearningProcess: (question: string) => { processId: string; conversationId: string; messageId: string };
+  openLearningProcess: (processId: string) => void;
+  clearActiveLearningProcess: () => void;
+  setActiveLearningConversation: (processId: string, conversationId: string) => void;
+  addLearningUserMessage: (
+    processId: string,
+    conversationId: string,
+    content: string,
+    options?: { hidden?: boolean; modelContent?: string },
+  ) => string | null;
+  addLearningAssistantMessage: (
+    processId: string,
+    conversationId: string,
+    input: LearningAssistantInput,
+  ) => string | null;
+  ensureLearningKeywordConversation: (
+    processId: string,
+    keyword: string,
+    originMessageId: string,
+  ) => { conversationId: string; created: boolean } | null;
+  markLearningConversationUnderstood: (processId: string, conversationId: string, understood?: boolean) => void;
+  saveLearningSummary: (processId: string, summary: LearningSummary) => void;
+  setLearningQuiz: (processId: string, questions: ReviewQuestion[]) => void;
+  recordLearningQuizAttempt: (processId: string, attempt: LearningQuizAttempt) => void;
+  confirmLearningProcess: (processId: string) => LearningConfirmResult;
 
   // Knowledge lifecycle
   createPendingStable: (
@@ -246,6 +292,7 @@ function coerceLoadedState(raw: unknown): KnowledgeBaseState | null {
     paths: Array.isArray(obj.paths) ? obj.paths : [],
     drafts: Array.isArray(obj.drafts) ? obj.drafts : [],
     qaSessions: Array.isArray(obj.qaSessions) ? obj.qaSessions : [],
+    learningProcesses: Array.isArray(obj.learningProcesses) ? obj.learningProcesses : [],
     notifications: Array.isArray(obj.notifications) ? obj.notifications : [],
     corrections: Array.isArray(obj.corrections) ? obj.corrections : [],
     reviewLogs: Array.isArray(obj.reviewLogs) ? obj.reviewLogs : [],
@@ -378,6 +425,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
     draftModalId: null,
     activeSessionId: null,
     activeDraftId: null,
+    activeLearningProcessId: null,
     exploreStack: [],
     toast: null,
   },
@@ -404,7 +452,14 @@ export const useAppStore = create<AppStore>((set, get) => ({
         settings,
         hydrated: true,
         hydrateError: null,
-        ui: { ...get().ui, activeSessionId: null, activeDraftId: null, exploreStack: [], draftModalId: null },
+        ui: {
+          ...get().ui,
+          activeSessionId: null,
+          activeDraftId: null,
+          activeLearningProcessId: null,
+          exploreStack: [],
+          draftModalId: null,
+        },
       });
       get().refreshReminders();
     } catch (error) {
@@ -437,6 +492,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         ...get().ui,
         activeSessionId: session.id,
         activeDraftId: session.draftId ?? null,
+        activeLearningProcessId: null,
         exploreStack: [],
         draftModalId: null,
       },
@@ -449,6 +505,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         ...get().ui,
         activeSessionId: null,
         activeDraftId: null,
+        activeLearningProcessId: null,
         exploreStack: [],
         draftModalId: null,
       },
@@ -936,6 +993,402 @@ export const useAppStore = create<AppStore>((set, get) => ({
         exploreStack: wasActive ? [] : ui.exploreStack,
       },
     });
+  },
+
+  /* ------------------------- 新主学习流程：对话树 ------------------------- */
+
+  createLearningProcess: (question) => {
+    const process = newLearningProcess(question);
+    const kb = get().kb;
+    set({
+      kb: {
+        ...kb,
+        learningProcesses: [...kb.learningProcesses, process],
+        updatedAt: nowIso(),
+      },
+      ui: {
+        ...get().ui,
+        activeLearningProcessId: process.id,
+        activeSessionId: null,
+        activeDraftId: null,
+        draftModalId: null,
+        exploreStack: [],
+      },
+    });
+    return {
+      processId: process.id,
+      conversationId: process.activeConversationId,
+      messageId: process.conversations[0].messages[0].id,
+    };
+  },
+
+  openLearningProcess: (processId) => {
+    const process = get().kb.learningProcesses.find((item) => item.id === processId);
+    if (!process) return;
+    set({
+      ui: {
+        ...get().ui,
+        activeLearningProcessId: process.id,
+        activeSessionId: null,
+        activeDraftId: null,
+        draftModalId: null,
+        exploreStack: [],
+      },
+    });
+  },
+
+  clearActiveLearningProcess: () => {
+    set({
+      ui: {
+        ...get().ui,
+        activeLearningProcessId: null,
+        activeSessionId: null,
+        activeDraftId: null,
+        draftModalId: null,
+        exploreStack: [],
+      },
+    });
+  },
+
+  setActiveLearningConversation: (processId, conversationId) => {
+    const kb = get().kb;
+    const now = nowIso();
+    const process = kb.learningProcesses.find((item) => item.id === processId);
+    if (!process || !process.conversations.some((conversation) => conversation.id === conversationId)) return;
+    set({
+      kb: {
+        ...kb,
+        learningProcesses: kb.learningProcesses.map((item) =>
+          item.id === processId ? { ...item, activeConversationId: conversationId, updatedAt: now } : item,
+        ),
+        updatedAt: now,
+      },
+      ui: { ...get().ui, activeLearningProcessId: processId },
+    });
+  },
+
+  addLearningUserMessage: (processId, conversationId, content, options) => {
+    const kb = get().kb;
+    const now = nowIso();
+    const process = kb.learningProcesses.find((item) => item.id === processId);
+    if (!process || process.status !== 'active') return null;
+    const conversation = process.conversations.find((item) => item.id === conversationId);
+    if (!conversation) return null;
+    const text = content.trim();
+    if (!text) return null;
+    const message = newLearningMessage('user', text, {
+      hidden: options?.hidden,
+      modelContent: options?.modelContent,
+    });
+    const nextConversation: LearningConversation = {
+      ...conversation,
+      messages: [...conversation.messages, message],
+      updatedAt: now,
+    };
+    set({
+      kb: {
+        ...kb,
+        learningProcesses: kb.learningProcesses.map((item) =>
+          item.id === processId
+            ? {
+                ...item,
+                conversations: item.conversations.map((entry) =>
+                  entry.id === conversationId ? nextConversation : entry,
+                ),
+                activeConversationId: conversationId,
+                updatedAt: now,
+              }
+            : item,
+        ),
+        updatedAt: now,
+      },
+      ui: { ...get().ui, activeLearningProcessId: processId },
+    });
+    return message.id;
+  },
+
+  addLearningAssistantMessage: (processId, conversationId, input) => {
+    const kb = get().kb;
+    const now = nowIso();
+    const process = kb.learningProcesses.find((item) => item.id === processId);
+    if (!process) return null;
+    const conversation = process.conversations.find((item) => item.id === conversationId);
+    if (!conversation) return null;
+    const message = newLearningMessage('assistant', input.content, {
+      modelContent: input.modelContent,
+      hidden: input.hidden,
+      kind: input.kind,
+      suggestions: input.suggestions,
+      provider: input.provider,
+      fallbackNotice: input.fallbackNotice,
+    });
+    const nextConversation: LearningConversation = {
+      ...conversation,
+      messages: [...conversation.messages, message],
+      detailLoaded: conversation.detailLoaded || input.kind === 'detailed',
+      updatedAt: now,
+    };
+    set({
+      kb: {
+        ...kb,
+        learningProcesses: kb.learningProcesses.map((item) =>
+          item.id === processId
+            ? {
+                ...item,
+                conversations: item.conversations.map((entry) =>
+                  entry.id === conversationId ? nextConversation : entry,
+                ),
+                updatedAt: now,
+              }
+            : item,
+        ),
+        updatedAt: now,
+      },
+    });
+    return message.id;
+  },
+
+  ensureLearningKeywordConversation: (processId, keyword, originMessageId) => {
+    const kb = get().kb;
+    const now = nowIso();
+    const process = kb.learningProcesses.find((item) => item.id === processId);
+    if (!process || process.status !== 'active') return null;
+    const word = keyword.trim();
+    if (!word) return null;
+    const existing = findKeywordConversation(process, word);
+    if (existing) {
+      const nextConversation: LearningConversation = {
+        ...existing,
+        originMessageIds:
+          originMessageId && !existing.originMessageIds.includes(originMessageId)
+            ? [...existing.originMessageIds, originMessageId]
+            : existing.originMessageIds,
+        updatedAt: now,
+      };
+      set({
+        kb: {
+          ...kb,
+          learningProcesses: kb.learningProcesses.map((item) =>
+            item.id === processId
+              ? {
+                  ...item,
+                  conversations: item.conversations.map((conversation) =>
+                    conversation.id === existing.id ? nextConversation : conversation,
+                  ),
+                  updatedAt: now,
+                }
+              : item,
+          ),
+          updatedAt: now,
+        },
+      });
+      return { conversationId: existing.id, created: false };
+    }
+    const conversation = newKeywordConversation(word, process.activeConversationId, originMessageId);
+    set({
+      kb: {
+        ...kb,
+        learningProcesses: kb.learningProcesses.map((item) =>
+          item.id === processId
+            ? {
+                ...item,
+                conversations: [...item.conversations, conversation],
+                updatedAt: now,
+              }
+            : item,
+        ),
+        updatedAt: now,
+      },
+    });
+    return { conversationId: conversation.id, created: true };
+  },
+
+  markLearningConversationUnderstood: (processId, conversationId, understood = true) => {
+    const kb = get().kb;
+    const now = nowIso();
+    set({
+      kb: {
+        ...kb,
+        learningProcesses: kb.learningProcesses.map((item) =>
+          item.id === processId
+            ? {
+                ...item,
+                conversations: item.conversations.map((conversation) =>
+                  conversation.id === conversationId
+                    ? { ...conversation, understood, updatedAt: now }
+                    : conversation,
+                ),
+                updatedAt: now,
+              }
+            : item,
+        ),
+        updatedAt: now,
+      },
+    });
+  },
+
+  saveLearningSummary: (processId, summary) => {
+    const kb = get().kb;
+    const now = nowIso();
+    set({
+      kb: {
+        ...kb,
+        learningProcesses: kb.learningProcesses.map((item) =>
+          item.id === processId && item.status !== 'completed'
+            ? { ...item, summary, status: 'reviewing', updatedAt: now }
+            : item,
+        ),
+        updatedAt: now,
+      },
+    });
+  },
+
+  setLearningQuiz: (processId, questions) => {
+    if (!questions.length) return;
+    const kb = get().kb;
+    const now = nowIso();
+    set({
+      kb: {
+        ...kb,
+        learningProcesses: kb.learningProcesses.map((item) =>
+          item.id === processId && !item.quiz?.questions?.length
+            ? { ...item, quiz: { questions, attempts: [], createdAt: now }, updatedAt: now }
+            : item,
+        ),
+        updatedAt: now,
+      },
+    });
+  },
+
+  recordLearningQuizAttempt: (processId, attempt) => {
+    const kb = get().kb;
+    const now = nowIso();
+    const process = kb.learningProcesses.find((item) => item.id === processId);
+    if (!process || !process.quiz) return;
+    const bestScore = process.bestScore === undefined ? attempt.score : Math.max(process.bestScore, attempt.score);
+    const mastery = scoreToMastery(bestScore);
+    set({
+      kb: {
+        ...kb,
+        learningProcesses: kb.learningProcesses.map((item) =>
+          item.id === processId
+            ? {
+                ...item,
+                quiz: {
+                  ...item.quiz!,
+                  attempts: [...(item.quiz?.attempts ?? []), attempt],
+                },
+                bestScore,
+                mastery,
+                skippedQuiz: false,
+                updatedAt: now,
+              }
+            : item,
+        ),
+        updatedAt: now,
+      },
+    });
+    const latest = get().kb.learningProcesses.find((item) => item.id === processId);
+    if (latest?.status === 'completed' && latest.linkedNodeIds?.length) {
+      for (const nodeId of latest.linkedNodeIds) {
+        const node = get().kb.nodes.find((item) => item.id === nodeId);
+        if (node && masteryRank(node.mastery) < masteryRank(mastery)) {
+          get().updateNodeMastery(nodeId, mastery, { reschedule: true });
+        }
+      }
+    }
+  },
+
+  confirmLearningProcess: (processId) => {
+    const empty = emptyDraftAcceptSummary();
+    const kb = get().kb;
+    const process = kb.learningProcesses.find((item) => item.id === processId);
+    if (!process) {
+      return { ...empty, alreadyConfirmed: false, linkedNodeIds: [], bestScore: 0, mastery: 'vague' };
+    }
+    if (process.status === 'completed' || process.confirmedAt) {
+      return {
+        ...empty,
+        alreadyConfirmed: true,
+        linkedNodeIds: process.linkedNodeIds ?? [],
+        bestScore: process.bestScore ?? 0,
+        mastery: process.mastery ?? scoreToMastery(process.bestScore),
+      };
+    }
+    if (!process.summary) throw new Error('还没有可确认的整理结果。');
+    const now = nowIso();
+    const bestScore = process.bestScore ?? 0;
+    const mastery = scoreToMastery(bestScore);
+    const briefOnlyKeywords = getBriefOnlyKeywords(process);
+    const filtered = applyBriefOnlyConstraint(process.summary, briefOnlyKeywords, kb);
+    const understanding = scoreToUnderstanding(bestScore);
+    const nodes: DraftNode[] = filtered.nodes.map((node) => ({
+      ...node,
+      selected: true,
+      updateExisting: node.existingId ? node.updateExisting : false,
+      masteryIntent: understanding,
+    }));
+    const edges: DraftEdge[] = filtered.edges.map((edge) => ({ ...edge, selected: true }));
+    const paths: DraftPath[] = filtered.paths.map((path) => ({ ...path, selected: true }));
+    const draft: LearningDraft = {
+      id: uid('draft'),
+      sessionId: null,
+      title: filtered.title,
+      source: 'learning',
+      createdAt: now,
+      updatedAt: now,
+      status: 'pending',
+      summary: (process.summary.analysis || '').slice(0, 500),
+      unresolved: [],
+      touchedNames: [],
+      nodes,
+      edges,
+      paths,
+    };
+    set({
+      kb: { ...kb, drafts: [...kb.drafts, draft], updatedAt: now },
+    });
+    const accepted = get().acceptDraft(draft.id);
+    const latestKb = get().kb;
+    const ids: string[] = [];
+    for (const node of nodes) {
+      const target = findNodeByName(latestKb, node.name);
+      if (target && !ids.includes(target.id)) ids.push(target.id);
+    }
+    for (const nodeId of ids) {
+      const node = get().kb.nodes.find((item) => item.id === nodeId);
+      if (node && masteryRank(node.mastery) < masteryRank(mastery)) {
+        get().updateNodeMastery(nodeId, mastery, { reschedule: true });
+      }
+    }
+    const hasAttempt = Boolean(process.quiz?.attempts?.length);
+    set({
+      kb: {
+        ...get().kb,
+        learningProcesses: get().kb.learningProcesses.map((item) =>
+          item.id === processId
+            ? {
+                ...item,
+                status: 'completed',
+                confirmedAt: now,
+                bestScore,
+                mastery,
+                skippedQuiz: !hasAttempt,
+                linkedNodeIds: ids,
+                updatedAt: now,
+              }
+            : item,
+        ),
+        updatedAt: now,
+      },
+    });
+    return {
+      ...accepted,
+      alreadyConfirmed: false,
+      linkedNodeIds: ids,
+      bestScore,
+      mastery,
+    };
   },
 
   createPendingStable: (result, options) => {
@@ -1647,6 +2100,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
               draftModalId: null,
               activeSessionId: null,
               activeDraftId: null,
+              activeLearningProcessId: null,
               exploreStack: [],
             }
           : ui,
@@ -1666,6 +2120,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         draftModalId: null,
         activeSessionId: null,
         activeDraftId: null,
+        activeLearningProcessId: null,
         exploreStack: [],
       },
     });
@@ -1685,6 +2140,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
       paths: [],
       drafts: [],
       qaSessions: [],
+      learningProcesses: [],
       notifications: [],
       corrections: [],
       reviewLogs: [],
@@ -1698,6 +2154,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         draftModalId: null,
         activeSessionId: null,
         activeDraftId: null,
+        activeLearningProcessId: null,
         exploreStack: [],
       },
     });

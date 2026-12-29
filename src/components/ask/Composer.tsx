@@ -15,8 +15,8 @@ export interface AskComposerProps {
 }
 
 const DEFAULT_HINTS: Record<'hero' | 'follow', string> = {
-  hero: '问题与回答只保存在本机；新知识会先整理成学习小结，由你确认后才写入知识库。',
-  follow: '继续追问会生成新的学习小结，之前的小结仍保留在「待整理」中，不会丢失。',
+  hero: '问题与回答只保存在本机；只有你确认本次学习入库后，内容才会写入知识库。',
+  follow: '继续提问会接在当前对话后面；本次学习结束后统一整理，不会逐轮生成小结。',
 };
 
 /**

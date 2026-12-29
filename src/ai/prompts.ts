@@ -1,6 +1,6 @@
 import type { AISettings, ExploreContext, KnowledgeNode, PromptOverrides } from '../types';
 
-export type PromptKind = 'answer' | 'explain' | 'quiz';
+export type PromptKind = 'answer' | 'explain' | 'quiz' | 'learn';
 export type PromptPart = 'system' | 'user';
 
 export interface ChatMessage {
@@ -24,6 +24,16 @@ export interface PromptVariable {
  * 应用再在本地做要点抽取与知识库匹配，避免“为了兼容知识库而扭曲答案”。
  */
 export const DEFAULT_PROMPTS: Record<PromptKind, PromptTemplate> = {
+  learn: {
+    system: `你是“图式生长 EquilibraGrow”的学习助手。请用简体中文和 Markdown，直接、准确、通俗地回应用户。
+
+回答规则：
+1. 把值得进一步查看的关键知识点用 **加粗** 标出，且只加粗这类知识点。
+2. 每次正常回答的最后，另起一块写【猜你想问】，下面用短横线列出 2-3 个可以继续推荐给用户的问题。正文中不要出现这个标记。
+3. 用户只发来一个知识词时，先用 2-4 句话简短解释它；用户要求展开或详细解释时，再给出完整解释。
+4. 用户要求输出 JSON、出题、批改或整理时，只输出用户要求的 JSON 或内容，不要附加【猜你想问】，不要输出任何额外文字。`,
+    user: `{{question}}`,
+  },
   answer: {
     system: `你是“图式生长 EquilibraGrow”的学习助手。请直接、准确、通俗地回答用户的问题，不要假设或引用用户的知识库，不要迎合某个预设的学科框架；不确定的内容要明确说明，不要编造出处或引用。
 严格输出 JSON，不要输出 Markdown 代码块或 JSON 之外的任何文字。
@@ -86,6 +96,7 @@ export const DEFAULT_PROMPTS: Record<PromptKind, PromptTemplate> = {
 };
 
 export const PROMPT_VARIABLES: Record<PromptKind, PromptVariable[]> = {
+  learn: [{ token: '{{question}}', description: '用户本轮输入的问题或关键词' }],
   answer: [{ token: '{{question}}', description: '用户输入的原始问题' }],
   explain: [
     { token: '{{keyword}}', description: '当前要解释的知识词' },
@@ -100,9 +111,14 @@ export const PROMPT_VARIABLES: Record<PromptKind, PromptVariable[]> = {
 };
 
 export const PROMPT_KIND_META: Record<PromptKind, { label: string; description: string }> = {
-  answer: { label: '问答回答', description: '用户在“问答”页提问时发送给 AI 的提示词。' },
-  explain: { label: '关键词解释', description: '点击关键词、展开解释时发送给 AI 的提示词。' },
-  quiz: { label: '复习出题', description: '为知识点生成复习题时发送给 AI 的提示词。' },
+  learn: {
+    label: '原生问答与学习整理',
+    description:
+      '新学习流程的主提示词：原生回答、关键词简释/详解、结束后的整理与问卷共用这一 System；User 模板用于普通提问与关键词输入。',
+  },
+  answer: { label: '旧版问答回答（兼容）', description: '旧版整理流程使用的回答提示词；新问答页不再调用。' },
+  explain: { label: '旧版关键词解释（兼容）', description: '旧版解释页使用的解释提示词；新问答页不再调用。' },
+  quiz: { label: '复习出题', description: '复习页为单个知识点生成复习题时发送给 AI 的提示词。' },
 };
 
 export const DEFAULT_SYSTEM_PROMPT = DEFAULT_PROMPTS.answer.system;

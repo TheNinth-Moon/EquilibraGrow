@@ -185,7 +185,7 @@ export interface LearningDraft {
   id: string;
   sessionId: string | null;
   title: string;
-  source: 'qa' | 'explanation';
+  source: 'qa' | 'explanation' | 'learning';
   createdAt: string;
   updatedAt: string;
   status: DraftStatus;
@@ -217,6 +217,121 @@ export interface QASession {
   draftId: string | null;
   provider: ProviderKind;
   fallbackNotice?: string;
+}
+
+/* ----------------------------- 学习过程（对话树） ----------------------------- */
+
+export type LearningProcessStatus = 'active' | 'reviewing' | 'completed';
+export type LearningConversationKind = 'topic' | 'keyword';
+export type LearningMessageKind = 'answer' | 'brief' | 'detailed';
+
+export interface LearningMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  /** 界面展示的内容；带有【猜你想问】的原始模型输出放在 modelContent 中 */
+  content: string;
+  /** 实际发送给模型的内容；缺省时使用 content，便于复用对话历史与缓存前缀 */
+  modelContent?: string;
+  /** 内部提示（如“请详细解释”），保留在模型历史中但不显示 */
+  hidden?: boolean;
+  /** 助手消息类型；用户消息不使用 */
+  kind?: LearningMessageKind;
+  suggestions?: string[];
+  provider?: ProviderKind;
+  fallbackNotice?: string;
+  createdAt: string;
+}
+
+export interface LearningConversation {
+  id: string;
+  kind: LearningConversationKind;
+  title: string;
+  /** 关键词子对话的触发词 */
+  keyword?: string;
+  /** 子对话挂在哪个对话（树结构；子对话本身不带父对话历史） */
+  parentConversationId?: string | null;
+  /** 来源回答的消息 id，可多处，用于最终总结标注位置 */
+  originMessageIds: string[];
+  messages: LearningMessage[];
+  /** 关键词子对话是否已经追加“详细回答” */
+  detailLoaded?: boolean;
+  /** 关键词子对话可由用户点击“理解了”确认 */
+  understood?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type LearningAssistantInput = Omit<LearningMessage, 'id' | 'role' | 'createdAt'>;
+
+export interface LearningQuizMark {
+  questionId: string;
+  given: string;
+  correct: boolean;
+  score: number;
+  feedback?: string;
+}
+
+export interface LearningQuizAttempt {
+  id: string;
+  answers: Record<string, string>;
+  marks: LearningQuizMark[];
+  score: number;
+  takenAt: string;
+}
+
+export interface LearningQuiz {
+  questions: ReviewQuestion[];
+  attempts: LearningQuizAttempt[];
+  createdAt: string;
+}
+
+export interface LearningSummaryFeedbackMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt: string;
+}
+
+export interface LearningSummary {
+  id: string;
+  title: string;
+  /** 面向用户的精炼知识解析（Markdown），不是对话原文 */
+  analysis: string;
+  nodes: DraftNode[];
+  edges: DraftEdge[];
+  paths: DraftPath[];
+  /** 只有简短解释、没有进入详细问答的未入库关键词，不单独生成节点 */
+  briefOnlyKeywords: string[];
+  revision: number;
+  feedback: LearningSummaryFeedbackMessage[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LearningProcess {
+  id: string;
+  title: string;
+  status: LearningProcessStatus;
+  conversations: LearningConversation[];
+  activeConversationId: string;
+  summary?: LearningSummary;
+  quiz?: LearningQuiz;
+  bestScore?: number;
+  mastery?: MasteryLevel;
+  /** 用户没有做最终问卷就确认入库 */
+  skippedQuiz?: boolean;
+  confirmedAt?: string;
+  /** 最终整理关联到的已有/新增知识节点 id，用于按最高分升级理解度 */
+  linkedNodeIds?: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LearningConfirmResult extends DraftAcceptSummary {
+  alreadyConfirmed: boolean;
+  linkedNodeIds: string[];
+  bestScore: number;
+  mastery: MasteryLevel;
 }
 
 /* --------------------------- AI 结构化返回类型 --------------------------- */
@@ -350,6 +465,7 @@ export interface KnowledgeBaseState {
   paths: LearningPath[];
   drafts: LearningDraft[];
   qaSessions: QASession[];
+  learningProcesses: LearningProcess[];
   notifications: AppNotification[];
   corrections: Correction[];
   reviewLogs: ReviewLog[];
@@ -381,6 +497,8 @@ export interface PromptOverrides {
   explainUser?: string;
   quizSystem?: string;
   quizUser?: string;
+  learnSystem?: string;
+  learnUser?: string;
 }
 
 /* -------------------------------- 本地账号 -------------------------------- */

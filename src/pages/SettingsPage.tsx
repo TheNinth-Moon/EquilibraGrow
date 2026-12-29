@@ -56,7 +56,7 @@ import '../styles/settings.css';
 type AIField = 'mode' | 'baseUrl' | 'apiKey' | 'model' | 'temperature' | 'fallbackToMock';
 type PrefField = 'remindersEnabled';
 
-const PROMPT_KINDS: PromptKind[] = ['answer', 'explain', 'quiz'];
+const PROMPT_KINDS: PromptKind[] = ['learn', 'explain', 'quiz'];
 const PROMPT_PARTS: PromptPart[] = ['system', 'user'];
 
 type PromptDraftMap = Record<PromptKind, { system: string; user: string }>;
@@ -565,7 +565,7 @@ export function SettingsPage() {
                   <>
                     <Info size={14} />
                     <span>
-                      接口模式只会把你的问题与当前提示词发送到下面填写的服务，不会附带个人知识库内容；若服务无需鉴权，API Key 可以留空。
+                      接口模式会把问题与当前提示词发送到下面填写的服务；问答和关键词简释不附带个人知识库内容，结束学习时的最终整理会附带与本次学习相关的已有知识（不是全库）。若服务无需鉴权，API Key 可以留空。
                     </span>
                   </>
                 )}
@@ -765,7 +765,7 @@ export function SettingsPage() {
                 开发者模式 · AI 提示词
               </h2>
               <p className="settings-section-sub">
-                查看并修改实际发送给 AI 的 System / User 消息模板。默认关闭以避免误改；开启后可逐项编辑，保存后立即生效。
+                查看并修改新学习流程的主 System 提示词与 User 输入模板。结束整理、问卷等任务指令会追加在相应对话中；默认关闭以避免误改，保存后下一次调用生效。
               </p>
             </div>
             <span className={`settings-status ${settings.developerMode ? 'is-live' : 'is-soft'}`}>
@@ -779,7 +779,7 @@ export function SettingsPage() {
               <div className="settings-toggle-text">
                 <div className="settings-toggle-title">打开开发者模式</div>
                 <div className="settings-toggle-hint">
-                  问答回答与关键词解释的提示词不会注入个人知识库内容：AI 先生成独立的回答，应用再在本机抽取要点、生成待整理小结并关联知识库。提示词只会随请求发送给你配置的 AI 服务。
+                  原生问答与关键词简释/详解只发送问题、关键词和各自标签页内的对话历史，不附带父对话历史或知识库；结束学习时的最终整理会把整段学习过程和与本次相关的已有知识发送给 AI，由它整合成可入库内容。提示词只会随请求发送给你配置的 AI 服务。
                 </div>
               </div>
               <button

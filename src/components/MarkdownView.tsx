@@ -14,6 +14,8 @@ import MarkdownIt, { type StateInline } from 'markdown-it';
 export interface MarkdownViewProps {
   text: string;
   onKeyword?: (keyword: string) => void;
+  /** 把 Markdown 加粗（**...**）也视为可点击知识词；新学习流程使用 */
+  boldKeywords?: boolean;
   className?: string;
 }
 
@@ -27,6 +29,32 @@ const ESCAPE_MAP: Record<string, string> = {
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (ch) => ESCAPE_MAP[ch] ?? ch);
+}
+
+function decodeHtml(value: string): string {
+  return value
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/&#x([0-9a-f]+);/gi, (_m, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_m, dec: string) => String.fromCodePoint(Number(dec)));
+}
+
+/**
+ * 新学习流程中，AI 把知识词直接加粗（**...**）。把每个 strong 转成可点的知识词按钮；
+ * 只转换含普通文字的 strong，避免把链接、嵌套结构包坏。
+ */
+function makeBoldKeywordsInteractive(html: string): string {
+  return html.replace(/<strong>([\s\S]*?)<\/strong>/g, (match, inner: string) => {
+    if (/<(?:a|button|strong)\b/i.test(inner)) return match;
+    const text = decodeHtml(inner.replace(/<[^>]+>/g, ''))
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!text) return match;
+    return `<button type="button" class="kw kw--bold" data-kw="${escapeHtml(text)}">${inner}</button>`;
+  });
 }
 
 /** `[[关键词]]`：不跨行、不允许嵌套方括号，长度 1–60。 */
@@ -109,9 +137,12 @@ export function stripKeywordMarkers(text: string): string {
   return text.replace(/\[\[([^[\]\n]{1,60}?)\]\]/g, '$1');
 }
 
-export function MarkdownView({ text, onKeyword, className = '' }: MarkdownViewProps) {
+export function MarkdownView({ text, onKeyword, boldKeywords = false, className = '' }: MarkdownViewProps) {
   const interactive = Boolean(onKeyword);
-  const html = useMemo(() => md.render(text ?? '', { interactive } satisfies MarkdownEnv), [text, interactive]);
+  const html = useMemo(() => {
+    const rendered = md.render(text ?? '', { interactive } satisfies MarkdownEnv);
+    return interactive && boldKeywords ? makeBoldKeywordsInteractive(rendered) : rendered;
+  }, [text, interactive, boldKeywords]);
 
   const handleClick = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {

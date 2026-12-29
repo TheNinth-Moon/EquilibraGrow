@@ -303,13 +303,13 @@ async function main() {
   pass('界面预览截图已生成（干净示例库）');
 
   /* ------------------------------------------------------------------ */
-  console.log('\n2. 问答：首页、提问、关键词');
+  console.log('\n2. 新学习流程：首页与主题对话');
   await page.goto(BASE_URL + '#/');
   await page.waitForSelector('.ask-page--hero', { timeout: 10000 });
   await page.waitForTimeout(700);
   await shot('ask.png');
   const homeText = await page.locator('main').innerText();
-  assert.ok(homeText.includes('历史提问') && homeText.includes('猜你想学'), '首页应展示历史提问与猜你想学');
+  assert.ok(homeText.includes('历史提问') && homeText.includes('猜你想问'), '首页应展示历史提问与猜你想问');
   assert.ok(!homeText.includes('把正在困惑你的问题写下来'), '旧引导小字应已移除');
   assert.equal(await page.locator('.ask-hero-lead, .ask-hero-loop, .ask-hero-foot').count(), 0, '旧注释区应已移除');
   const homeLines = page.locator('.ask-home-line');
@@ -328,79 +328,233 @@ async function main() {
   assert.equal(welcomeStyle.align, 'center', '欢迎语应左右居中');
   assert.equal(welcomeStyle.sizes[0], welcomeStyle.sizes[1], '两行字号应一致');
   assert.equal(welcomeStyle.weights[0], welcomeStyle.weights[1], '两行字重应一致');
-  assert.ok((await page.locator('.ask-home-item--discover').count()) >= 1, '猜你想学应基于知识库生成问题');
+  assert.ok((await page.locator('.ask-home-item--discover').count()) >= 1, '猜你想问应基于知识库生成问题');
   const homeScrollable = await page.evaluate(() => {
     const main = document.querySelector('.main-area');
     return main ? main.scrollHeight > main.clientHeight + 1 : true;
   });
   assert.equal(homeScrollable, false, '首页不应出现滚动');
-  pass('首页两行居中欢迎语、输入区、历史提问与猜你想学，无滚动');
+  pass('首页两行居中欢迎语、输入区、历史提问与猜你想问，无滚动');
 
   await askViaComposer('为什么学微积分之前要先理解极限？');
-  await page.waitForSelector('.ask-answer', { timeout: 15000 });
-  await page.waitForSelector('.ask-answer button.kw', { timeout: 15000 });
-  const answerText = await page.locator('.ask-answer').innerText();
-  assert.ok(answerText.includes('图式生长的回答'), '应完整展示 AI 回答');
+  await page.waitForSelector('.ask-page--workspace', { timeout: 15000 });
+  await page.waitForSelector('.learn-answer-card .learn-answer-body button.kw', { timeout: 15000 });
+  await page.waitForFunction(
+    () => !document.querySelector('.learn-answer-card--loading'),
+    null,
+    { timeout: 15000 },
+  );
+  const answerText = await page.locator('.learn-answer-body').first().innerText();
   assert.ok(answerText.includes('极限') && answerText.includes('无穷小'), '回答应包含关键知识词');
-  assert.ok((await page.locator('.ask-answer button.kw').count()) >= 4, '回答中的关键词应可点击');
-  assert.ok((await page.locator('.ask-keypoints .ask-keypoint').count()) >= 2, '回答下方应展示抽取出的要点');
-  await scrollMainTop();
+  assert.ok((await page.locator('.learn-answer-body button.kw--bold').count()) >= 4, '回答中值得进一步了解的知识点应以加粗且可点击的形式出现');
+  assert.ok((await page.locator('.learn-guess-chip').count()) >= 1, '回答后应附带 AI 顺手生成的猜你想问');
+  assert.equal(await page.locator('.ask-keypoints').count(), 0, '回答下方不应再挂要点列表');
+  assert.equal(await page.getByRole('button', { name: '查看并整理' }).count(), 0, '不应再逐轮生成待整理');
   await page.waitForTimeout(500);
   await shot('ask-answer.png');
-  pass('提问后完整展示回答，关键词可点击');
-
-  assert.ok(await page.getByRole('button', { name: '查看并整理' }).count(), '回答后应自动生成待整理学习小结');
-  pass('问答后自动生成待整理学习小结');
-
-  await page.locator('.ask-answer button.kw', { hasText: '无穷小' }).first().click();
-  await page.waitForURL(/\/explain$/, { timeout: 8000 });
-  await page.waitForSelector('.explain-title', { timeout: 8000 });
-  await page.waitForTimeout(600);
-  assert.equal((await page.locator('.explain-title').innerText()).trim(), '无穷小');
-  await scrollMainTop();
-  await shot('explain.png');
-  pass('点击关键词打开独立解释页（第 1 层）');
+  pass('提问后展示原生 Markdown 回答：加粗知识点可点击、附带猜你想问，不逐轮生成小结');
 
   /* ------------------------------------------------------------------ */
-  console.log('\n3. 递归解释与返回');
-  await page.locator('.explain-content-md button.kw', { hasText: '极限' }).first().click();
+  console.log('\n3. 关键词：简短说明 → 详解标签页；已入库词只看简介');
+  await page.locator('.learn-answer-body button.kw', { hasText: '无穷小' }).first().click();
+  await page.waitForSelector('.modal.learn-keyword-modal', { timeout: 8000 });
   await page.waitForFunction(
-    () => document.querySelectorAll('.explain-crumb:not(.explain-crumb--root)').length >= 2,
+    () =>
+      Boolean(document.querySelector('.learn-word-summary .markdown')) &&
+      !document.querySelector('.learn-keyword-modal .spinner'),
+    null,
+    { timeout: 15000 },
+  );
+  assert.ok(
+    (await page.locator('.learn-keyword-modal').innerText()).includes('仍不理解，查看详解'),
+    '未入库关键词弹窗应提供进入详解的入口',
+  );
+  assert.ok(
+    (await page.locator('.learn-tab.is-active').innerText()).includes('主题'),
+    '点击未入库关键词时应弹出简短说明，当前仍停留在主题标签',
+  );
+  await shot('ask-keyword-brief.png');
+  pass('点击未入库关键词：创建关键词子对话并弹出简短说明，主题标签不被切走');
+
+  await page
+    .locator('.learn-keyword-modal .modal-foot')
+    .getByRole('button', { name: '仍不理解，查看详解' })
+    .click();
+  await page.waitForSelector('.modal.learn-keyword-modal', { state: 'detached', timeout: 8000 });
+  await page.waitForFunction(
+    () => {
+      const tabs = document.querySelectorAll('.learn-tab');
+      const active = document.querySelector('.learn-tab.is-active');
+      return tabs.length >= 2 && Boolean(active && (active.textContent || '').includes('无穷小'));
+    },
+    null,
+    { timeout: 10000 },
+  );
+  await page.waitForFunction(
+    () =>
+      Array.from(document.querySelectorAll('.learn-answer-kicker')).some((el) =>
+        (el.textContent || '').includes('详细回答'),
+      ) && !document.querySelector('.learn-answer-card--loading'),
+    null,
+    { timeout: 15000 },
+  );
+  assert.equal(await page.locator('.ask-turn-question').count(), 1, '关键词子对话只包含关键词本身');
+  assert.ok(
+    (await page.locator('.ask-turn-question').first().innerText()).includes('无穷小'),
+    '子对话的第一条用户消息应只有关键词',
+  );
+  assert.equal(
+    await page.locator('.learn-answer-card:not(.learn-answer-card--loading)').count(),
+    2,
+    '同一关键词对话应同时保留简短解释与详细回答',
+  );
+  await shot('ask-keyword-detail.png');
+  pass('进入关键词标签页：同一对话自动追加详细回答，之后可在该标签继续追问');
+
+  await page.locator('.learn-answer-body button.kw', { hasText: '极限' }).first().click();
+  await page.waitForSelector('.modal.learn-keyword-modal', { timeout: 8000 });
+  const libraryPopup = await page.locator('.learn-keyword-modal').innerText();
+  assert.ok(
+    libraryPopup.includes('来自你的知识库') && libraryPopup.includes('仍不理解，查看知识详情'),
+    '已入库关键词弹窗应只显示库内简介与进入详情入口',
+  );
+  assert.ok(
+    libraryPopup.includes('极限刻画') || libraryPopup.includes('无限靠近'),
+    '弹窗应显示知识条目中的 summary 字段',
+  );
+  assert.equal(
+    await page.locator('.learn-keyword-modal').getByRole('button', { name: '仍不理解，查看详解' }).count(),
+    0,
+    '已入库关键词不应创建新的 AI 对话',
+  );
+  assert.equal(await page.locator('.learn-tab').count(), 2, '查看已入库关键词不应新增标签页');
+  await shot('ask-library-keyword.png');
+  await page
+    .locator('.learn-keyword-modal .modal-foot')
+    .getByRole('button', { name: '仍不理解，查看知识详情' })
+    .click();
+  await page.waitForURL(/\/knowledge\//, { timeout: 8000 });
+  await page.waitForSelector('.kp-hero', { timeout: 8000 });
+  assert.ok((await page.locator('.kp-page').innerText()).includes('极限'), '应进入对应知识详情页');
+  pass('点击已入库关键词：弹窗只显示库内简介，可进入知识详情，不新建 AI 对话');
+
+  await nav('问答');
+  await page.waitForSelector('.ask-page--workspace', { timeout: 8000 });
+  await page.waitForTimeout(500);
+  assert.equal(await page.locator('.learn-tab').count(), 2, '返回问答后仍保留同一学习过程');
+  await page.locator('.learn-tab').filter({ hasText: '主题' }).click();
+  await page.waitForFunction(
+    () => {
+      const active = document.querySelector('.learn-tab.is-active');
+      return Boolean(active && (active.textContent || '').includes('主题'));
+    },
     null,
     { timeout: 8000 },
   );
-  await page.waitForTimeout(700);
-  assert.ok((await page.locator('.explain-page').innerText()).includes('第 2 层解释'), '应显示第 2 层解释');
-  pass('解释页关键词可继续点击，逐层展开');
-
-  await page.getByRole('button', { name: '返回上一级' }).first().click();
+  await askViaComposer('为什么导数离不开极限？');
   await page.waitForFunction(
-    () => document.querySelectorAll('.explain-crumb:not(.explain-crumb--root)').length === 1,
+    () => {
+      const cards = document.querySelectorAll('.learn-answer-card:not(.learn-answer-card--loading)');
+      const questions = document.querySelectorAll('.ask-turn-question');
+      return cards.length >= 2 && questions.length >= 2 && !document.querySelector('.learn-answer-card--loading');
+    },
     null,
-    { timeout: 8000 },
+    { timeout: 15000 },
   );
-  await page.waitForTimeout(500);
-  assert.equal((await page.locator('.explain-title').innerText()).trim(), '无穷小');
-  pass('返回上一级回到「无穷小」');
+  assert.ok(
+    (await page.locator('.ask-turn-question').last().innerText()).includes('为什么导数离不开极限？'),
+    '追问应追加在主题对话',
+  );
+  assert.equal(
+    await page.locator('.learn-answer-card:not(.learn-answer-card--loading)').count(),
+    2,
+    '之前回答应保留，不被后续追问改写',
+  );
+  await shot('ask-followup.png');
+  pass('同一标签继续追问：复用当前对话历史，之前回答保持不变');
 
   /* ------------------------------------------------------------------ */
-  console.log('\n4. 整理学习小结并入库');
-  await page.getByRole('button', { name: '查看并整理' }).last().click();
-  await page.waitForSelector('.draft-modal', { timeout: 8000 });
-  await page.waitForTimeout(500);
-  const modalText = await page.locator('.draft-modal').innerText();
-  assert.ok(modalText.includes('本次学习小结') && modalText.includes('无穷小') && modalText.includes('确认入库'), '小结弹窗应展示新增知识点与确认按钮');
-  await shot('draft.png');
-  await page.getByRole('button', { name: '确认入库' }).click();
-  await page.waitForSelector('.draft-modal', { state: 'detached', timeout: 8000 });
-  await toastContains('已加入知识库');
-  pass('确认入库：学习小结写入个人知识库');
+  console.log('\n4. 结束学习：统一整理、意见修订、最终问卷与确认入库');
+  await page.locator('.learn-end-btn').click();
+  await page.waitForSelector('.modal.learn-result-modal', { timeout: 15000 });
+  await page.waitForSelector('.learn-result-analysis .markdown', { timeout: 10000 });
+  await page.waitForFunction(
+    () => {
+      const btn = document.querySelector('.learn-result-modal .learn-confirm-btn');
+      return Boolean(btn && !btn.disabled);
+    },
+    null,
+    { timeout: 15000 },
+  );
+  const resultText = await page.locator('.learn-result-modal').innerText();
+  assert.ok(
+    resultText.includes('LEARNING SUMMARY') && resultText.includes('理解小测'),
+    '整理确认面板应展示最终整理与最终问卷',
+  );
+  const resultCounts = await page.locator('.learn-result-counts').innerText();
+  assert.ok(/\d+ 个知识点/.test(resultCounts) && /\d+ 条关系/.test(resultCounts), '整理结果应展示知识点、关系与路径数量');
+  assert.ok(
+    resultText.includes('无穷小'),
+    '最终整理应包含本次学习的关键词内容',
+  );
+  await shot('learn-summary.png');
+  pass('结束学习：AI 基于整段学习过程与相关已有知识生成一次最终整理');
+
+  await page.locator('.learn-result-feedback-textarea').fill('请把重点放在极限与导数之间的关系上。');
+  await page.getByRole('button', { name: '提出修改' }).click();
+  await page.waitForFunction(
+    () => document.querySelectorAll('.learn-result-feedback-item').length >= 2,
+    null,
+    { timeout: 10000 },
+  );
+  const feedbackText = await page.locator('.learn-result-feedback-list').innerText();
+  assert.ok(feedbackText.includes('请把重点放在极限与导数之间的关系上。'), '意见对话应保留用户的修改意见');
+  assert.ok(
+    feedbackText.includes('演示模式') && feedbackText.includes('暂未按你的意见改写'),
+    '演示模式应如实提示未实际改写，而不是谎称已修订',
+  );
+  await shot('learn-summary-revised.png');
+  pass('整理确认面板：可用自然语言提出修改意见，演示模式如实提示未实际改写');
+
+  await page.locator('.learn-result-quiz').getByRole('button', { name: /开始理解测验/ }).click();
+  await page.waitForSelector('.learn-quiz-form', { timeout: 15000 });
+  const quizCount = await page.locator('.learn-quiz-question').count();
+  assert.ok(quizCount >= 2, '最终问卷应根据内容难度出题');
+  for (let index = 0; index < quizCount; index += 1) {
+    const question = page.locator('.learn-quiz-question').nth(index);
+    if (await question.locator('input[type="radio"]').count()) {
+      await question.locator('input[type="radio"]').first().check();
+    } else {
+      await question.locator('textarea').fill('用自己的话概括：它是理解变化与逼近过程的关键。');
+    }
+  }
+  await shot('learn-quiz.png');
+  await page.locator('.learn-result-modal .modal-foot').getByRole('button', { name: '提交答卷' }).click();
+  await page.waitForSelector('.learn-result-quiz-marks', { timeout: 15000 });
+  assert.equal(
+    await page.locator('.learn-result-quiz-marks li').count(),
+    quizCount,
+    '每道题都应有批改结果',
+  );
+  const quizHistory = await page.locator('.learn-result-quiz-history').innerText();
+  assert.ok(/最近一次：\d+ 分/.test(quizHistory) && quizHistory.includes('当前理解度'), '应记录最近得分与当前理解度');
+  await shot('learn-quiz-result.png');
+  pass('最终问卷：AI 出卷并批改，记录得分并用最高分确定理解度');
+
+  await page.locator('.learn-confirm-btn').click();
+  await toastContains('已入库');
+  await page.waitForSelector('.modal.learn-result-modal', { state: 'detached', timeout: 15000 });
+  await page.waitForSelector('.learn-finish-banner.is-completed', { timeout: 8000 });
+  const completedText = await page.locator('.learn-finish-banner.is-completed').innerText();
+  assert.ok(completedText.includes('本次学习已入库') && completedText.includes('理解度'), '入库后应显示完成状态与理解度说明');
+  await shot('learn-completed.png');
+  pass('确认入库：整理结果、关系/路径与理解度一起写入知识库');
 
   await nav('知识库');
   await page.waitForSelector('.lib-page', { timeout: 8000 });
   await page.waitForTimeout(600);
   assert.ok((await page.locator('.lib-page').innerText()).includes('无穷小'), '知识库应出现新入库的「无穷小」');
-  pass('知识库总览出现新增知识「无穷小」');
+  pass('最终整理确认后，知识库总览出现新增知识「无穷小」');
 
   /* ------------------------------------------------------------------ */
   console.log('\n5. 知识页与纠错');
@@ -484,7 +638,7 @@ async function main() {
   pass('复习结果可返回列表');
 
   /* ------------------------------------------------------------------ */
-  console.log('\n8. 通俗版 → 待巩固');
+  console.log('\n8. 继续提问不逐轮生成小结');
   await nav('问答');
   await page.waitForSelector('.ask-page', { timeout: 8000 });
   await page.getByRole('button', { name: '新提问' }).first().click();
@@ -493,26 +647,34 @@ async function main() {
   const welcomeAfter = (await page.locator('.ask-home-line').nth(1).innerText()).trim();
   assert.notEqual(welcomeAfter, welcomeBefore, '新提问时欢迎语应刷新为另一句');
   await askViaComposer('力为什么可以合成？');
-  await page.waitForSelector('.ask-answer', { timeout: 15000 });
-  await page.waitForSelector('.ask-answer button.kw', { timeout: 15000 });
-  await page.locator('.ask-answer button.kw', { hasText: '平行四边形定则' }).first().click();
-  await page.waitForURL(/\/explain$/, { timeout: 8000 });
-  await page.waitForSelector('.explain-title', { timeout: 10000 });
-  await page.waitForTimeout(800);
-  await page.getByRole('button', { name: '给我通俗版' }).first().click();
-  await page.waitForSelector('.explain-plain-banner', { timeout: 12000 });
+  await page.waitForSelector('.learn-answer-card .learn-answer-body button.kw', { timeout: 15000 });
+  await page.waitForFunction(
+    () => !document.querySelector('.learn-answer-card--loading'),
+    null,
+    { timeout: 15000 },
+  );
+  assert.equal(await page.getByRole('button', { name: '查看并整理' }).count(), 0, '回答后不应再出现逐轮待整理按钮');
+  assert.equal(await page.locator('.ask-keypoints').count(), 0, '回答下不应再挂要点列表');
+  assert.ok((await page.locator('.learn-guess-chip').count()) >= 1, '回答后仍应附带猜你想问');
+  pass('新提问欢迎语刷新；回答后仍不逐轮生成小结，只保留猜你想问');
+
+  await nav('待整理');
+  await page.waitForSelector('.drafts-page', { timeout: 8000 });
   await page.waitForTimeout(600);
-  assert.ok((await page.locator('.explain-plain-banner').innerText()).includes('待巩固'), '通俗版应提示进入待巩固');
-  await scrollMainTop();
-  await shot('explain-plain.png');
-  pass('解释页生成通俗版，标记为待稳定并进入待巩固');
+  assert.equal(await page.locator('.drafts-card').count(), 0, '新流程不应把任何一次回答自动放进待整理');
+  assert.ok(
+    (await page.locator('.drafts-page').innerText()).includes('没有待整理的学习小结'),
+    '待整理页应显示旧版遗留/空状态说明',
+  );
+  await shot('drafts-empty.png');
+  pass('新流程不在“待整理”里留下逐轮小结（旧版遗留数据仍可查看）');
 
   await nav('待巩固');
   await page.waitForSelector('.pending-card', { timeout: 8000 });
   await page.waitForTimeout(700);
   const pendingText = await page.locator('.pending-page').innerText();
-  assert.ok(pendingText.includes('梯度下降') && pendingText.includes('平行四边形定则'), '待巩固应包含两条待稳定知识');
-  pass('待巩固页展示待稳定知识与转正入口');
+  assert.ok(pendingText.includes('梯度下降'), '待巩固应保留示例待稳定知识');
+  pass('待巩固页展示示例待稳定知识与转正入口');
 
   /* ------------------------------------------------------------------ */
   console.log('\n9. 待巩固诊断与转正');
@@ -563,19 +725,6 @@ async function main() {
   pass('转正知识进入正式知识库');
 
   /* ------------------------------------------------------------------ */
-  console.log('\n10. 待整理');
-  await nav('待整理');
-  await page.waitForSelector('.drafts-page', { timeout: 8000 });
-  await page.waitForTimeout(600);
-  assert.ok((await page.locator('.drafts-card').count()) >= 1, '未确认的力与向量学习小结应保留在待整理');
-  await shot('drafts.png');
-  await page.locator('.drafts-card').first().getByRole('button', { name: '查看并整理' }).click();
-  await page.waitForSelector('.draft-modal', { timeout: 8000 });
-  await page.getByRole('button', { name: '稍后再说' }).click();
-  await page.waitForSelector('.draft-modal', { state: 'detached', timeout: 8000 });
-  pass('待整理保留未确认小结，可打开并稍后再说');
-
-  /* ------------------------------------------------------------------ */
   console.log('\n11. 通知');
   await nav('通知');
   await page.waitForSelector('.notif-page', { timeout: 8000 });
@@ -589,7 +738,7 @@ async function main() {
   pass('通知中心展示复习/待巩固/纠错/系统消息，支持全部标为已读');
 
   /* ------------------------------------------------------------------ */
-  console.log('\n11b. 猜你想学、聊天式追问与历史提问');
+  console.log('\n11b. 猜你想问、同标签追问与历史提问');
   await nav('问答');
   await page.waitForSelector('.ask-page', { timeout: 8000 });
   if (await page.locator('.ask-new-btn').count()) {
@@ -598,28 +747,35 @@ async function main() {
   await page.waitForSelector('.ask-page--hero', { timeout: 8000 });
   await page.waitForTimeout(400);
   const discoverCount = await page.locator('.ask-home-item--discover').count();
-  assert.ok(discoverCount >= 1, '首页应有基于知识库生成的猜你想学');
+  assert.ok(discoverCount >= 1, '首页应有基于知识库生成的猜你想问');
+  const discoverQuestion = await page.locator('.ask-home-item--discover').first().getAttribute('title');
+  assert.ok(discoverQuestion, '猜你想问应携带完整问题文本');
   await page.locator('.ask-home-item--discover').first().click();
-  await page.waitForSelector('.ask-answer button.kw', { timeout: 15000 });
-  await page.locator('.ask-composer-input').last().fill('再举一个生活中的例子');
-  await page.locator('.ask-composer-send').last().click();
+  await page.waitForSelector('.ask-page--workspace', { timeout: 10000 });
+  await page.waitForSelector('.learn-answer-card .learn-answer-body button.kw', { timeout: 15000 });
   await page.waitForFunction(
-    () => document.querySelectorAll('.ask-turn:not(.ask-turn--pending) .ask-answer').length >= 2,
+    () => !document.querySelector('.learn-answer-card--loading'),
     null,
     { timeout: 15000 },
   );
-  const threadQuestions = await page.locator('.ask-turn-question p').allInnerTexts();
+  await page.locator('.ask-composer-input').last().fill('再举一个生活中的例子');
+  await page.locator('.ask-composer-send').last().click();
+  await page.waitForFunction(
+    () =>
+      document.querySelectorAll('.ask-turn-question').length >= 2 &&
+      document.querySelectorAll('.learn-answer-card:not(.learn-answer-card--loading)').length >= 2 &&
+      !document.querySelector('.learn-answer-card--loading'),
+    null,
+    { timeout: 15000 },
+  );
+  const threadQuestions = await page.locator('.ask-turn-question').allInnerTexts();
   assert.ok(
     threadQuestions.some((text) => text.includes('再举一个生活中的例子')),
     '追问问题应显示在同一对话线程下方',
   );
-  await page.evaluate(() => {
-    const main = document.querySelector('.main-area');
-    if (main) main.scrollTop = main.scrollHeight;
-  });
   await page.waitForTimeout(400);
   await shot('ask-thread.png');
-  pass('问答：猜你想学可点击提问，继续追问在同一线程追加为聊天气泡');
+  pass('问答：猜你想问可点击开始学习，继续追问在同一标签内追加为对话');
 
   await page.locator('.ask-new-btn').first().click();
   await page.waitForSelector('.ask-page--hero', { timeout: 8000 });
@@ -628,22 +784,24 @@ async function main() {
     .locator('.ask-home-col')
     .first()
     .locator('.ask-home-item')
-    .filter({ hasText: '再举一个生活中的例子' })
+    .filter({ hasText: discoverQuestion })
     .first();
-  assert.ok((await historyEntry.count()) > 0, '历史提问应包含刚才的追问线程');
+  assert.ok((await historyEntry.count()) > 0, '历史提问应包含刚才的学习过程');
   await historyEntry.click();
   await page.waitForFunction(
-    () => document.querySelectorAll('.ask-turn:not(.ask-turn--pending) .ask-answer').length >= 2,
+    () =>
+      document.querySelectorAll('.ask-turn-question').length >= 2 &&
+      document.querySelectorAll('.learn-answer-card:not(.learn-answer-card--loading)').length >= 2,
     null,
     { timeout: 8000 },
   );
   assert.ok(
-    (await page.locator('.ask-turn-question p').allInnerTexts()).some((text) =>
+    (await page.locator('.ask-turn-question').allInnerTexts()).some((text) =>
       text.includes('再举一个生活中的例子'),
     ),
-    '点击历史提问应回到包含追问的完整线程',
+    '点击历史提问应回到包含追问的完整学习过程',
   );
-  pass('问答：历史提问按线程归并，点击可回到完整聊天记录');
+  pass('问答：历史提问按学习过程归并，点击可回到包含追问的完整对话');
 
   /* ------------------------------------------------------------------ */
   console.log('\n12. 设置');
@@ -685,25 +843,27 @@ async function main() {
   assert.equal(await devSwitch.getAttribute('aria-checked'), 'false', '开发者模式默认应为关闭');
   await devSwitch.click();
   await page.waitForSelector('.settings-prompt-block', { timeout: 8000 });
-  assert.equal(await page.locator('.settings-prompt-block').count(), 3, '应展示问答、解释、出题三类提示词');
+  assert.equal(
+    await page.locator('.settings-prompt-block').count(),
+    3,
+    '应展示原生问答与学习整理、旧版关键词解释、复习出题三类提示词',
+  );
   const promptTexts = await page.locator('.settings-prompt-textarea').evaluateAll((els) =>
     els.map((el) => el.value),
   );
-  assert.ok(promptTexts.some((t) => t.includes('keyPoints')), '问答提示词应要求从回答抽取 keyPoints');
-  assert.ok(
-    promptTexts.some((t) => t.includes('不要考虑或引用某个知识库')),
-    '问答提示词应明确不引用个人知识库',
-  );
+  assert.ok(promptTexts[0].includes('【猜你想问】'), '新学习流程的 System 提示词应要求顺手生成猜你想问');
+  assert.ok(promptTexts[0].includes('加粗'), '新学习流程的 System 提示词应要求加粗值得进一步查看的知识点');
+  assert.ok(!promptTexts[0].includes('keyPoints'), '新主流程的原生回答提示词不应再要求 JSON keyPoints');
   assert.ok(promptTexts.some((t) => t.includes('图式生长')), '应展示实际发送的提示词模板');
   await page.locator('.settings-prompt-block').first().scrollIntoViewIfNeeded();
   await shot('settings-prompts.png');
-  pass('设置页：开发者模式可查看问答/解释/出题提示词');
+  pass('设置页：开发者模式可查看原生问答与学习整理/旧版解释/出题提示词');
 
   if (e2eDataDir) {
     const promptMarker = `[E2E_CUSTOM_PROMPT_${Date.now()}]`;
-    const answerSystem = page.locator('#prompt-answer-system');
-    const originalSystem = await answerSystem.inputValue();
-    await answerSystem.fill(`${originalSystem}\n${promptMarker}`);
+    const learnSystem = page.locator('#prompt-learn-system');
+    const originalSystem = await learnSystem.inputValue();
+    await learnSystem.fill(`${originalSystem}\n${promptMarker}`);
     await page.locator('.settings-prompt-editor .settings-actions-buttons button.btn-primary').click();
     await page.waitForFunction(
       () => {
@@ -728,7 +888,7 @@ async function main() {
     assert.ok(!savedText.includes(TEST_API_KEY), '保存后的 settings.json 不应包含明文 Key');
     assert.ok(!savedText.includes(LEGACY_TEST_KEY), '旧明文 Key 也不应残留');
     assert.ok(
-      String(saved.promptOverrides?.answerSystem || '').includes(promptMarker),
+      String(saved.promptOverrides?.learnSystem || '').includes(promptMarker),
       '开发者提示词应随设置一起持久化',
     );
     pass('设置页：API Key 加密保存，settings.json 不含明文 Key');
@@ -743,7 +903,7 @@ async function main() {
     assert.equal(await page.locator('#settings-api-key').inputValue(), TEST_API_KEY, '应能从系统安全存储解密读回 Key');
     await page.waitForSelector('.settings-prompt-block', { timeout: 8000 });
     assert.ok(
-      (await page.locator('#prompt-answer-system').inputValue()).includes(promptMarker),
+      (await page.locator('#prompt-learn-system').inputValue()).includes(promptMarker),
       '重新加载后开发者提示词修改应仍然生效',
     );
     pass('重新加载后仍能从加密存储解密读回 Key，提示词修改仍生效');

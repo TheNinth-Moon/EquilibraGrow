@@ -1594,6 +1594,7 @@ export function createSeedState(now: Date = new Date()): KnowledgeBaseState {
     paths,
     drafts: [],
     qaSessions: [],
+    learningProcesses: [],
     notifications,
     corrections: [],
     reviewLogs: [],

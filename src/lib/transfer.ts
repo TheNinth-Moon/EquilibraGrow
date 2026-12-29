@@ -271,6 +271,7 @@ export function mergeImportedKB(
           paths: [],
           drafts: [],
           qaSessions: [],
+          learningProcesses: [],
           notifications: [],
           corrections: [],
           reviewLogs: [],

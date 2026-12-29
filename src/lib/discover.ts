@@ -25,7 +25,7 @@ function priority(node: KnowledgeNode, kb: KnowledgeBaseState, now: Date): numbe
 }
 
 /**
- * “猜你想学”：完全根据当前个人知识库生成候选问题，不调用 AI。
+ * 首页“猜你想问”：完全根据当前个人知识库生成候选问题，不调用 AI。
  * 优先考虑待复习、掌握不稳、已具备前置的未学知识，再补充内置示例问题。
  * 每个问题都使用知识库中已有的名称，便于后续解释页直接复用条目。
  */
@@ -35,6 +35,14 @@ export function buildDiscoverQuestions(
   now: Date = new Date(),
 ): DiscoverSuggestion[] {
   const history = new Set(kb.qaSessions.map((s) => normalizeName(s.question)));
+  for (const process of kb.learningProcesses ?? []) {
+    history.add(normalizeName(process.title));
+    for (const conversation of process.conversations) {
+      for (const message of conversation.messages) {
+        if (message.role === 'user' && !message.hidden) history.add(normalizeName(message.content));
+      }
+    }
+  }
   const candidates = kb.nodes
     .filter((n) => n.name.trim())
     .slice()

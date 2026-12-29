@@ -60,7 +60,7 @@ export function DraftsPage() {
       <PageHeader
         eyebrow="INBOX · 待整理"
         title="还没整理完的学习"
-        subtitle="每一次提问、每一次展开关键词，都会先汇成一份学习小结。看看哪些值得留下，再把它们整理进你的知识库。"
+        subtitle="这里是旧版问答留下的待整理小结。新学习流程不再逐轮生成小结，而是在你结束学习时统一整理、确认入库。"
         actions={
           <Link to="/" className="btn btn-secondary">
             <MessageSquareText size={15} />
@@ -74,7 +74,7 @@ export function DraftsPage() {
           <Lightbulb size={16} />
         </div>
         <p>
-          在问答里点击 <span className="kw kw--static">关键词</span>，或在解释页把内容「加入小结」，都会更新当前这份学习小结；只有点击「查看并整理」并确认后，内容才会真正写入知识库。
+          这些小结来自旧版流程，仍可在这里确认或稍后再整理；新流程的整理与确认都在问答页的「结束本次学习并整理」中完成。
         </p>
       </div>
 
@@ -83,7 +83,7 @@ export function DraftsPage() {
           <EmptyState
             icon={<Inbox size={24} />}
             title="没有待整理的学习小结"
-            description="在问答页提出一个问题，或点开解释里的关键词，学习内容会先汇成一份小结，等你确认后再写入知识库。"
+            description="新学习流程会在你结束学习时统一整理并让你确认入库；旧版遗留的待整理小结也会继续显示在这里。"
             action={
               <div className="drafts-empty-actions">
                 <Link to="/" className="btn btn-primary">
